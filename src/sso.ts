@@ -1,6 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
+import { SERVER_URL } from './api';
 
 export interface SsoGrant {
   code: string;
@@ -20,12 +21,12 @@ async function createPkceChallenge(): Promise<{ verifier: string; challenge: str
 }
 
 /** Opens the provider in the system browser. The verifier never leaves the app until the exchange. */
-export async function openSso(server: string): Promise<SsoGrant | null> {
+export async function openSso(): Promise<SsoGrant | null> {
   const { verifier, challenge } = await createPkceChallenge();
   const redirect = Linking.createURL('sso');
   const query = `challenge=${challenge}&redirect_uri=${encodeURIComponent(redirect)}`;
 
-  const result = await WebBrowser.openAuthSessionAsync(`${server}/sso/mobile?${query}`, redirect);
+  const result = await WebBrowser.openAuthSessionAsync(`${SERVER_URL}/sso/mobile?${query}`, redirect);
 
   if (result.type !== 'success') return null;
 
@@ -38,14 +39,14 @@ export async function openSso(server: string): Promise<SsoGrant | null> {
 }
 
 /** Opens Google Sign-In in the system browser. Uses PKCE for security. */
-export async function openGoogle(server: string): Promise<SsoGrant | null> {
+export async function openGoogle(): Promise<SsoGrant | null> {
   const { verifier, challenge } = await createPkceChallenge();
   // Use makeUrl for Expo Go compatibility (uses exp:// in development)
   const redirect = Linking.createURL('google');
   const query = `challenge=${challenge}&redirect_uri=${encodeURIComponent(redirect)}`;
-  const authUrl = `${server}/auth/google/mobile?${query}`;
+  const authUrl = `${SERVER_URL}/auth/google/mobile?${query}`;
 
-  console.log('Google OAuth - Server:', server);
+  console.log('Google OAuth - Server:', SERVER_URL);
   console.log('Google OAuth - Redirect URI:', redirect);
   console.log('Google OAuth - Challenge:', challenge);
   console.log('Google OAuth - Full URL:', authUrl);

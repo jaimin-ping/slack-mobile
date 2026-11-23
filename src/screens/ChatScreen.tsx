@@ -8,17 +8,19 @@ import {
   Alert,
   FlatList,
   Image,
+  ImageStyle,
   KeyboardAvoidingView,
   Linking,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { api, fileSource, getSession, Message } from '../api';
+import { api, Attachment, fileSource, getSession, Message } from '../api';
 import { RootStack } from '../navigation';
 import { listen } from '../realtime';
 import EmojiPicker from '../EmojiPicker';
@@ -495,6 +497,69 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     }
   };
 
+  /**
+   * Slack puts several attachments in a row you swipe sideways, with a count
+   * above them, rather than stacking them down the page. One image stays large.
+   */
+  const renderAttachments = (message: Message) => {
+    const images = message.attachments.filter((file) => file.is_image);
+    const documents = message.attachments.filter((file) => !file.is_image);
+
+    const openImage = (file: Attachment) =>
+      navigation.navigate('ImageViewer', {
+        slug,
+        fileId: file.id,
+        fileUrl: file.url,
+        fileName: file.name,
+        userName: message.user.name,
+        userAvatar: message.user.avatar_url ?? undefined,
+        timestamp: time(message.created_at),
+        sharedIn: `#${title.replace('#', '')}`,
+      });
+
+    const thumbnail = (file: Attachment, style: ImageStyle) => (
+      <Pressable key={file.id} onPress={() => openImage(file)}>
+        <AuthImage
+          path={file.url}
+          style={style}
+          placeholder={
+            <View style={styles.placeholderFill}>
+              <Ionicons name="image-outline" size={28} color={colors.muted} />
+            </View>
+          }
+        />
+      </Pressable>
+    );
+
+    return (
+      <>
+        {message.attachments.length > 1 && (
+          <Text style={styles.attachmentCount}>{message.attachments.length} attachments</Text>
+        )}
+
+        {images.length === 1 && <View style={styles.imageContainer}>{thumbnail(images[0], styles.image)}</View>}
+
+        {images.length > 1 && (
+          <ScrollView
+            contentContainerStyle={styles.imageRowContent}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.imageRow}
+          >
+            {images.map((file) => thumbnail(file, styles.imageTile))}
+          </ScrollView>
+        )}
+
+        {documents.map((file) => (
+          <Pressable key={file.id} onPress={() => Linking.openURL(fileSource(file.url).uri)} style={styles.file}>
+            <Ionicons name="document-outline" size={15} color={colors.accent} />
+            <Text style={styles.link}>{file.name}</Text>
+          </Pressable>
+        ))}
+      </>
+    );
+  };
+
   const renderMessage = (message: Message, grouped: boolean) => (
     <Pressable
       accessibilityHint="Opens message actions"
@@ -539,43 +604,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
           </View>
         ))}
 
-        {message.attachments.map((file) =>
-          file.is_image ? (
-            <Pressable
-              key={file.id}
-              onPress={() =>
-                navigation.navigate('ImageViewer', {
-                  slug,
-                  fileId: file.id,
-                  fileUrl: file.url,
-                  fileName: file.name,
-                  userName: message.user.name,
-                  userAvatar: message.user.avatar_url ?? undefined,
-                  timestamp: time(message.created_at),
-                  sharedIn: `#${title.replace('#', '')}`,
-                })
-              }
-              style={styles.imageContainer}
-            >
-              <AuthImage
-                path={file.url}
-                style={styles.image}
-                onLoad={() => console.log('Image loaded:', file.name)}
-                onError={(err) => console.log('Image error:', err)}
-                placeholder={
-                  <View style={styles.imagePlaceholder}>
-                    <Ionicons name="image-outline" size={32} color={colors.muted} />
-                  </View>
-                }
-              />
-            </Pressable>
-          ) : (
-            <Pressable key={file.id} onPress={() => Linking.openURL(fileSource(file.url).uri)} style={styles.file}>
-              <Ionicons name="document-outline" size={15} color={colors.accent} />
-              <Text style={styles.link}>{file.name}</Text>
-            </Pressable>
-          ),
-        )}
+        {renderAttachments(message)}
 
         {message.reactions.length > 0 && (
           <View style={styles.reactions}>
@@ -1209,6 +1238,11 @@ const createStyles = (colors: ThemeColors) =>
     cardTitle: { color: colors.text, fontWeight: '700' },
     field: { color: colors.text, fontSize: 15, lineHeight: 22 },
     imageContainer: { marginTop: 6 },
+    attachmentCount: { color: colors.muted, fontSize: 12, marginTop: 6 },
+    imageRow: { marginTop: 6 },
+    imageRowContent: { gap: 6, paddingRight: 6 },
+    imageTile: { backgroundColor: colors.soft, borderRadius: 8, height: 150, width: 150 },
+    placeholderFill: { alignItems: 'center', flex: 1, justifyContent: 'center' },
     image: { borderRadius: 8, height: 180, width: 240, backgroundColor: colors.soft },
     imagePlaceholder: {
       width: 240,

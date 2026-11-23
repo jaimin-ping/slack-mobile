@@ -51,108 +51,73 @@ export function AuthImage({
   onError?: (error: string) => void;
 }) {
   const [imageUri, setImageUri] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [hasError, setHasError] = useState(false);
-  const blobUrlRef = { current: '' };
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    let mounted = true;
     const session = getSession();
 
-    console.log('AuthImage loading:', path, 'Platform:', Platform.OS);
-
     if (!session) {
-      console.log('AuthImage: No session');
-      setHasError(true);
-      setLoading(false);
+      setFailed(true);
+      onError?.('Not signed in.');
+
       return;
     }
 
-    const url = `${session.server}/api/v1${path}`;
-    console.log('AuthImage URL:', url);
+    let mounted = true;
+    let objectUrl = '';
 
-    // On web, fetch with headers and convert to blob URL
-    if (Platform.OS === 'web') {
-      fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${session.token}`,
-          'Accept': 'image/*',
-        },
-        credentials: 'omit', // Don't send cookies
+    // The server takes the token in the Authorization header only -- a token in
+    // the query string lands on the sign-in redirect -- and React Native's image
+    // loader does not carry that header through, so it silently shows nothing.
+    // Fetching the bytes here and handing the decoder the data works on both.
+    fetch(`${session.server}/api/v1${path}`, {
+      headers: { Accept: 'image/*', Authorization: `Bearer ${session.token}` },
+    })
+      .then((response) => {
+        if (!response.ok) throw new Error(`The server answered ${response.status}.`);
+
+        return response.blob();
       })
-        .then((response) => {
-          console.log('AuthImage response:', response.status, response.statusText);
-          if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-          return response.blob();
-        })
-        .then((blob) => {
-          if (mounted) {
-            const blobUrl = URL.createObjectURL(blob);
-            blobUrlRef.current = blobUrl;
-            console.log('AuthImage blob URL created:', blobUrl);
-            setImageUri(blobUrl);
-            setLoading(false);
-            onLoad?.();
-          }
-        })
-        .catch((err) => {
-          if (mounted) {
-            console.error('AuthImage error:', err.message, 'URL:', url);
-            setHasError(true);
-            setLoading(false);
-            onError?.(err.message);
-          }
-        });
+      .then((blob) => {
+        if (Platform.OS === 'web') {
+          objectUrl = URL.createObjectURL(blob);
 
-      return () => {
-        mounted = false;
-        // Cleanup blob URL
-        if (blobUrlRef.current) {
-          URL.revokeObjectURL(blobUrlRef.current);
+          return objectUrl;
         }
-      };
-    }
 
-    // On mobile, use the standard approach with headers
-    setImageUri(url);
-    setLoading(false);
-    return () => { mounted = false; };
+        return new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+
+          reader.onerror = () => reject(new Error('The image could not be read.'));
+          reader.onload = () => resolve(reader.result as string);
+          reader.readAsDataURL(blob);
+        });
+      })
+      .then((uri) => {
+        if (!mounted) return;
+
+        setImageUri(uri);
+        onLoad?.();
+      })
+      .catch((error: Error) => {
+        if (!mounted) return;
+
+        setFailed(true);
+        onError?.(error.message);
+      });
+
+    return () => {
+      mounted = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
-  if (loading || hasError || !imageUri) {
+  if (failed || !imageUri) {
     return <View style={style as ViewStyle}>{placeholder}</View>;
   }
 
-  if (Platform.OS === 'web') {
-    return (
-      <Image
-        source={{ uri: imageUri }}
-        style={style}
-        onLoad={onLoad}
-        onError={() => {
-          setHasError(true);
-          onError?.('Image load failed');
-        }}
-      />
-    );
-  }
-
-  // Mobile with headers
-  const session = getSession();
-  return (
-    <Image
-      source={{
-        uri: imageUri,
-        headers: { Authorization: `Bearer ${session?.token}` },
-      }}
-      style={style}
-      onLoad={onLoad}
-      onError={() => {
-        setHasError(true);
-        onError?.('Image load failed');
-      }}
-    />
-  );
+  return <Image source={{ uri: imageUri }} style={style} />;
 }
 
 const INLINE =

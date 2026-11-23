@@ -1,5 +1,19 @@
+import Constants from 'expo-constants';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+
+/**
+ * The backend this app talks to. Nobody types an address any more: point a
+ * build somewhere else with EXPO_PUBLIC_SERVER_URL, or edit app.json ->
+ * expo.extra.serverUrl.
+ */
+export const SERVER_URL = (
+  process.env.EXPO_PUBLIC_SERVER_URL ??
+  (Constants.expoConfig?.extra?.serverUrl as string | undefined) ??
+  'http://localhost:5000'
+)
+  .trim()
+  .replace(/\/+$/, '');
 
 export interface User {
   id: number;
@@ -83,7 +97,10 @@ const store = {
 
 export async function loadSession(): Promise<Session | null> {
   const saved = await store.get();
-  session = saved ? JSON.parse(saved) : null;
+  const parsed: Session | null = saved ? JSON.parse(saved) : null;
+
+  // Older builds stored whatever address was typed, so pin it to this one.
+  session = parsed ? { ...parsed, server: SERVER_URL } : null;
 
   return session;
 }
@@ -98,7 +115,7 @@ export class ApiError extends Error {
   }
 }
 
-async function send<T>(server: string, token: string | null, path: string, method: string, body?: unknown): Promise<T> {
+async function send<T>(token: string | null, path: string, method: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
 
@@ -108,13 +125,13 @@ async function send<T>(server: string, token: string | null, path: string, metho
   let response: Response;
 
   try {
-    response = await fetch(`${server}/api/v1${path}`, {
+    response = await fetch(`${SERVER_URL}/api/v1${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError('Could not reach the server. Check the address and your Wi-Fi.', 0);
+    throw new ApiError('Could not reach the server. Check your connection and try again.', 0);
   }
 
   if (response.status === 204) return undefined as T;
@@ -131,70 +148,65 @@ async function send<T>(server: string, token: string | null, path: string, metho
 export function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   if (!session) throw new ApiError('Not signed in.', 401);
 
-  return send<T>(session.server, session.token, path, method, body);
+  return send<T>(session.token, path, method, body);
 }
 
-export async function login(server: string, email: string, password: string, code?: string): Promise<Session> {
-  const clean = server.trim().replace(/\/+$/, '');
-  const data = await send<{ token: string; user: User }>(clean, null, '/login', 'POST', {
+export async function login(email: string, password: string, code?: string): Promise<Session> {
+  const data = await send<{ token: string; user: User }>(null, '/login', 'POST', {
     email: email.trim().toLowerCase(),
     password,
     code: code || undefined,
     device_name: `Ping Chat ${Platform.OS}`,
   });
 
-  return remember(clean, data);
+  return remember(data);
 }
 
 /** Emails a sign in code. The server answers the same way for an address it does not know. */
-export async function sendLoginCode(server: string, email: string): Promise<void> {
-  await send(cleanServer(server), null, '/login/email', 'POST', { email: email.trim().toLowerCase() });
+export async function sendLoginCode(email: string): Promise<void> {
+  await send(null, '/login/email', 'POST', { email: email.trim().toLowerCase() });
 }
 
-export async function loginWithCode(server: string, email: string, code: string, twoFactorCode?: string): Promise<Session> {
-  const clean = cleanServer(server);
-  const data = await send<{ token: string; user: User }>(clean, null, '/login/code', 'POST', {
+export async function loginWithCode(email: string, code: string, twoFactorCode?: string): Promise<Session> {
+  const data = await send<{ token: string; user: User }>(null, '/login/code', 'POST', {
     email: email.trim().toLowerCase(),
     code: code.trim(),
     two_factor_code: twoFactorCode || undefined,
     device_name: `Ping Chat ${Platform.OS}`,
   });
 
-  return remember(clean, data);
+  return remember(data);
 }
 
-async function remember(server: string, data: { token: string; user: User }): Promise<Session> {
-  session = { server, token: data.token, user: data.user };
+async function remember(data: { token: string; user: User }): Promise<Session> {
+  session = { server: SERVER_URL, token: data.token, user: data.user };
   await store.set(JSON.stringify(session));
 
   return session;
 }
 
-export const cleanServer = (server: string) => server.trim().replace(/\/+$/, '');
-
 /** The name to show on the single sign-on button, or null when the server has none. */
-export async function ssoName(server: string): Promise<string | null> {
-  const data = await send<{ name: string | null }>(cleanServer(server), null, '/sso', 'GET');
+export async function ssoName(): Promise<string | null> {
+  const data = await send<{ name: string | null }>(null, '/sso', 'GET');
 
   return data.name;
 }
 
-export async function ssoExchange(server: string, code: string, verifier: string, twoFactorCode?: string): Promise<Session> {
-  const clean = cleanServer(server);
-  const data = await send<{ token: string; user: User }>(clean, null, '/sso/exchange', 'POST', {
+export async function ssoExchange(code: string, verifier: string, twoFactorCode?: string): Promise<Session> {
+  const data = await send<{ token: string; user: User }>(null, '/sso/exchange', 'POST', {
     code,
     verifier,
     two_factor_code: twoFactorCode || undefined,
     device_name: `Ping Chat ${Platform.OS}`,
   });
 
-  return remember(clean, data);
+  return remember(data);
 }
 
 /** Check if Google Sign-In is enabled on the server */
-export async function googleEnabled(server: string): Promise<boolean> {
+export async function googleEnabled(): Promise<boolean> {
   try {
-    const data = await send<{ enabled: boolean }>(cleanServer(server), null, '/google/enabled', 'GET');
+    const data = await send<{ enabled: boolean }>(null, '/google/enabled', 'GET');
     return data.enabled;
   } catch {
     return false;
@@ -202,16 +214,15 @@ export async function googleEnabled(server: string): Promise<boolean> {
 }
 
 /** Exchange Google OAuth code for session token */
-export async function googleExchange(server: string, code: string, verifier: string, twoFactorCode?: string): Promise<Session> {
-  const clean = cleanServer(server);
-  const data = await send<{ token: string; user: User }>(clean, null, '/google/exchange', 'POST', {
+export async function googleExchange(code: string, verifier: string, twoFactorCode?: string): Promise<Session> {
+  const data = await send<{ token: string; user: User }>(null, '/google/exchange', 'POST', {
     code,
     verifier,
     two_factor_code: twoFactorCode || undefined,
     device_name: `Ping Chat ${Platform.OS}`,
   });
 
-  return remember(clean, data);
+  return remember(data);
 }
 
 export async function logout(): Promise<void> {
@@ -263,3 +274,4 @@ export function fileSource(path: string) {
     headers: { Authorization: `Bearer ${session?.token}` },
   };
 }
+

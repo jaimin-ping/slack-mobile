@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ApiError, cleanServer, googleExchange, login, loginWithCode, sendLoginCode, Session, ssoExchange, ssoName } from '../api';
+import { ApiError, googleExchange, login, loginWithCode, sendLoginCode, Session, ssoExchange, ssoName } from '../api';
 import { openGoogle, openSso, SsoGrant } from '../sso';
 import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -18,7 +18,6 @@ import { ThemeColors } from '../theme';
 export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Session) => void }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [server, setServer] = useState('https://draft-easy-monitoring-disk.trycloudflare.com');
   const [email, setEmail] = useState('');
   const [mode, setMode] = useState<'email' | 'code' | 'password'>('email');
   const [password, setPassword] = useState('');
@@ -31,29 +30,27 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
   const [grant, setGrant] = useState<SsoGrant | null>(null);
   const [googleGrant, setGoogleGrant] = useState<SsoGrant | null>(null);
 
+  // Which provider the server offers, if any.
   useEffect(() => {
     let current = true;
-    const timer = setTimeout(() => {
-      ssoName(server)
-        .then((name) => current && setProvider(name))
-        .catch(() => current && setProvider(null));
-    }, 500);
+
+    ssoName()
+      .then((name) => current && setProvider(name))
+      .catch(() => current && setProvider(null));
 
     return () => {
       current = false;
-      clearTimeout(timer);
     };
-  }, [server]);
+  }, []);
 
   const signInWithGoogle = async () => {
     setBusy(true);
     setError(null);
     let next: SsoGrant | null = null;
     try {
-      console.log('Starting Google Sign-In with server:', cleanServer(server));
-      next = await openGoogle(cleanServer(server));
+      next = await openGoogle();
       console.log('Google Sign-In result:', next);
-      if (next) onSignedIn(await googleExchange(server, next.code, next.verifier));
+      if (next) onSignedIn(await googleExchange(next.code, next.verifier));
       else setBusy(false);
     } catch (e) {
       console.error('Google Sign-In error:', e);
@@ -71,8 +68,8 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
     setError(null);
     let next: SsoGrant | null = null;
     try {
-      next = await openSso(cleanServer(server));
-      if (next) onSignedIn(await ssoExchange(server, next.code, next.verifier));
+      next = await openSso();
+      if (next) onSignedIn(await ssoExchange(next.code, next.verifier));
       else setBusy(false);
     } catch (e) {
       if ((e as ApiError).twoFactorRequired) {
@@ -88,14 +85,14 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
     setBusy(true);
     setError(null);
     try {
-      if (googleGrant) onSignedIn(await googleExchange(server, googleGrant.code, googleGrant.verifier, code));
-      else if (grant) onSignedIn(await ssoExchange(server, grant.code, grant.verifier, code));
+      if (googleGrant) onSignedIn(await googleExchange(googleGrant.code, googleGrant.verifier, code));
+      else if (grant) onSignedIn(await ssoExchange(grant.code, grant.verifier, code));
       else if (mode === 'email') {
-        await sendLoginCode(server, email);
+        await sendLoginCode(email);
         setMode('code');
         setBusy(false);
-      } else if (mode === 'code') onSignedIn(await loginWithCode(server, email, emailCode, code));
-      else onSignedIn(await login(server, email, password, code));
+      } else if (mode === 'code') onSignedIn(await loginWithCode(email, emailCode, code));
+      else onSignedIn(await login(email, password, code));
     } catch (e) {
       if ((e as ApiError).twoFactorRequired) setNeedsCode(true);
       setCode('');
@@ -116,17 +113,6 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
     <KeyboardAvoidingView behavior="padding" style={styles.screen}>
       <View style={styles.card}>
         <Text style={styles.title}>Ping Chat</Text>
-
-        <Text style={styles.label}>Server address</Text>
-        <TextInput
-          accessibilityLabel="Server address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          onChangeText={setServer}
-          style={styles.input}
-          value={server}
-        />
 
         <Text style={styles.label}>Email</Text>
         <TextInput
