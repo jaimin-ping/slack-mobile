@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Image, ImageStyle, Linking, Platform, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Image, ImageStyle, Linking, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { fileSource, getSession, User } from './api';
 import { ThemeColors, useTheme } from './theme';
 import { getExtras, mentionNames } from './workspaceData';
@@ -64,7 +64,6 @@ export function AuthImage({
     }
 
     let mounted = true;
-    let objectUrl = '';
 
     // The server takes the token in the Authorization header only -- a token in
     // the query string lands on the sign-in redirect -- and React Native's image
@@ -79,12 +78,6 @@ export function AuthImage({
         return response.blob();
       })
       .then((blob) => {
-        if (Platform.OS === 'web') {
-          objectUrl = URL.createObjectURL(blob);
-
-          return objectUrl;
-        }
-
         return new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
 
@@ -108,7 +101,6 @@ export function AuthImage({
 
     return () => {
       mounted = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);

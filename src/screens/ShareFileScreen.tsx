@@ -1,4 +1,4 @@
-import Ionicons from '@react-native-vector-icons/ionicons';
+import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -59,7 +59,7 @@ export default function ShareFileScreen({
         .map((channel) => ({
           type: 'channel',
           id: channel.id,
-          name: channel.name,
+          name: channel.name ?? '',
           channel,
           selected: false,
         }));

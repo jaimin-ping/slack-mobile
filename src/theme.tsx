@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
-import { Platform } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
+import { storage } from './storage';
 
 // Theme color interface
 export interface ThemeColors {
@@ -150,22 +149,6 @@ const ThemeContext = createContext<ThemeContextType>({
 const THEME_STORAGE_KEY = 'ping-chat-theme-mode';
 const CONTRAST_STORAGE_KEY = 'ping-chat-contrast';
 
-// Storage helpers
-const storage = {
-  get: async (key: string): Promise<string | null> => {
-    if (Platform.OS === 'web') {
-      return localStorage.getItem(key);
-    }
-    return SecureStore.getItemAsync(key);
-  },
-  set: async (key: string, value: string): Promise<void> => {
-    if (Platform.OS === 'web') {
-      localStorage.setItem(key, value);
-    } else {
-      await SecureStore.setItemAsync(key, value);
-    }
-  },
-};
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const systemColorScheme = useColorScheme();

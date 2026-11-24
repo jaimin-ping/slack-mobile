@@ -1,59 +1,24 @@
-import Constants from 'expo-constants';
-import * as Device from 'expo-device';
+import notifee, { AndroidImportance, EventType } from '@notifee/react-native';
+import {
+  AuthorizationStatus,
+  getInitialNotification,
+  getMessaging,
+  getToken,
+  onMessage,
+  onNotificationOpenedApp,
+  RemoteMessage,
+  requestPermission,
+} from '@react-native-firebase/messaging';
+import { PermissionsAndroid, Platform } from 'react-native';
 import { api } from './api';
 
 /**
- * Expo Go does not carry every native module expo-notifications needs, and the
- * import itself throws there before the app can draw anything. So probe for it
- * once, the same way webrtc.tsx probes for WebRTCModule, and let the rest of the
- * app carry on without push when it is missing.
- *
- * This costs nothing in Expo Go: remote push on Android has been unavailable
- * there since SDK 53 regardless, and needs a development build.
+ * Push goes through Firebase Cloud Messaging (FCM) on both platforms, and notifee
+ * draws the banner while the app is open. It needs google-services.json (Android)
+ * and GoogleService-Info.plist (iOS); without them every call below quietly does
+ * nothing and the rest of the app works as usual.
  */
-type NotificationsModule = typeof import('expo-notifications');
-
-const notifications: NotificationsModule | null = (() => {
-  try {
-    return require('expo-notifications') as NotificationsModule;
-  } catch {
-    return null;
-  }
-})();
-
-/** False in Expo Go, so screens can explain why push settings do nothing. */
-export const pushSupported = notifications !== null;
-
-notifications?.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
-
-/**
- * Needs a real phone, a development or store build, and an EAS project id in app.json.
- * Without those it does nothing, and the rest of the app works as usual.
- */
-export async function registerForNotifications(): Promise<void> {
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId;
-
-  if (!notifications || !Device.isDevice || !projectId) return;
-
-  try {
-    const current = await notifications.getPermissionsAsync();
-    const { granted } = current.granted ? current : await notifications.requestPermissionsAsync();
-
-    if (!granted) return;
-
-    const { data } = await notifications.getExpoPushTokenAsync({ projectId });
-    await api('/device', 'POST', { token: data });
-  } catch {
-    // The app still works without phone notifications.
-  }
-}
+const CHANNEL_ID = 'default';
 
 export interface NotificationTarget {
   slug: string;
@@ -61,14 +26,95 @@ export interface NotificationTarget {
   thread: number | null;
 }
 
-export function onNotificationOpened(open: (target: NotificationTarget) => void): () => void {
-  if (!notifications) return () => {};
+/** Remote message data always arrives as strings, so turn it back into a target. */
+function toTarget(data: RemoteMessage['data'] | undefined): NotificationTarget | null {
+  if (!data?.slug || !data.channel_id) return null;
 
-  const subscription = notifications.addNotificationResponseReceivedListener((response) => {
-    const data = response.notification.request.content.data as unknown as NotificationTarget;
-
-    if (data?.slug && data.channel_id) open(data);
-  });
-
-  return () => subscription.remove();
+  return {
+    slug: String(data.slug),
+    channel_id: Number(data.channel_id),
+    thread: data.thread ? Number(data.thread) : null,
+  };
 }
+
+async function askPermission(): Promise<boolean> {
+  if (Platform.OS === 'android') {
+    if (Number(Platform.Version) < 33) return true;
+
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+
+    return result === PermissionsAndroid.RESULTS.GRANTED;
+  }
+
+  const status = await requestPermission(getMessaging());
+
+  return (
+    status === AuthorizationStatus.AUTHORIZED || status === AuthorizationStatus.PROVISIONAL
+  );
+}
+
+/**
+ * Needs a real phone or emulator with Google Play services, plus the Firebase
+ * config files above. Without those it does nothing.
+ */
+export async function registerForNotifications(): Promise<void> {
+  try {
+    if (!(await askPermission())) return;
+
+    await notifee.createChannel({ id: CHANNEL_ID, name: 'Messages', importance: AndroidImportance.HIGH });
+
+    const token = await getToken(getMessaging());
+
+    await api('/device', 'POST', { token, provider: 'fcm', platform: Platform.OS });
+  } catch {
+    // The app still works without phone notifications.
+  }
+}
+
+/** Show a banner for pushes that arrive while the app is open (FCM only does this in the background). */
+function showForeground(): () => void {
+  try {
+    return onMessage(getMessaging(), async (message: RemoteMessage) => {
+      await notifee.displayNotification({
+        title: message.notification?.title,
+        body: message.notification?.body,
+        data: message.data,
+        android: { channelId: CHANNEL_ID, pressAction: { id: 'default' } },
+      });
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+export function onNotificationOpened(open: (target: NotificationTarget) => void): () => void {
+  const cleanups: Array<() => void> = [showForeground()];
+
+  const openFrom = (data: RemoteMessage['data'] | undefined) => {
+    const target = toTarget(data);
+
+    if (target) open(target);
+  };
+
+  try {
+    // Tapped while the app was in the background.
+    cleanups.push(onNotificationOpenedApp(getMessaging(), (message: RemoteMessage) => openFrom(message.data)));
+
+    // Tapped while the app was closed.
+    getInitialNotification(getMessaging())
+      .then((message: RemoteMessage | null) => message && openFrom(message.data))
+      .catch(() => {});
+
+    // Tapped on a banner notifee drew while the app was open.
+    cleanups.push(
+      notifee.onForegroundEvent(({ type, detail }) => {
+        if (type === EventType.PRESS) openFrom(detail.notification?.data as RemoteMessage['data']);
+      }),
+    );
+  } catch {
+    // Firebase is not configured in this build.
+  }
+
+  return () => cleanups.forEach((cleanup) => cleanup());
+}
+

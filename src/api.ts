@@ -1,19 +1,12 @@
-import Constants from 'expo-constants';
-import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import { DEFAULT_SERVER_URL } from './config';
+import { storage } from './storage';
 
 /**
  * The backend this app talks to. Nobody types an address any more: point a
- * build somewhere else with EXPO_PUBLIC_SERVER_URL, or edit app.json ->
- * expo.extra.serverUrl.
+ * build somewhere else by editing DEFAULT_SERVER_URL in src/config.ts.
  */
-export const SERVER_URL = (
-  process.env.EXPO_PUBLIC_SERVER_URL ??
-  (Constants.expoConfig?.extra?.serverUrl as string | undefined) ??
-  'http://localhost:5000'
-)
-  .trim()
-  .replace(/\/+$/, '');
+export const SERVER_URL = DEFAULT_SERVER_URL.trim().replace(/\/+$/, '');
 
 export interface User {
   id: number;
@@ -88,11 +81,9 @@ let session: Session | null = null;
 export const getSession = () => session;
 
 const store = {
-  get: (): Promise<string | null> =>
-    Platform.OS === 'web' ? Promise.resolve(localStorage.getItem(KEY)) : SecureStore.getItemAsync(KEY),
-  set: async (value: string) =>
-    Platform.OS === 'web' ? localStorage.setItem(KEY, value) : SecureStore.setItemAsync(KEY, value),
-  clear: async () => (Platform.OS === 'web' ? localStorage.removeItem(KEY) : SecureStore.deleteItemAsync(KEY)),
+  get: (): Promise<string | null> => storage.get(KEY),
+  set: (value: string) => storage.set(KEY, value),
+  clear: () => storage.remove(KEY),
 };
 
 export async function loadSession(): Promise<Session | null> {
@@ -235,42 +226,21 @@ export async function logout(): Promise<void> {
 const LAST_WORKSPACE_KEY = 'ping-chat-last-workspace';
 
 export async function saveLastWorkspace(slug: string): Promise<void> {
-  if (Platform.OS === 'web') {
-    localStorage.setItem(LAST_WORKSPACE_KEY, slug);
-  } else {
-    await SecureStore.setItemAsync(LAST_WORKSPACE_KEY, slug);
-  }
+  await storage.set(LAST_WORKSPACE_KEY, slug);
 }
 
 export async function getLastWorkspace(): Promise<string | null> {
-  if (Platform.OS === 'web') {
-    return localStorage.getItem(LAST_WORKSPACE_KEY);
-  }
-  return SecureStore.getItemAsync(LAST_WORKSPACE_KEY);
+  return storage.get(LAST_WORKSPACE_KEY);
 }
 
 export async function clearLastWorkspace(): Promise<void> {
-  if (Platform.OS === 'web') {
-    localStorage.removeItem(LAST_WORKSPACE_KEY);
-  } else {
-    await SecureStore.deleteItemAsync(LAST_WORKSPACE_KEY);
-  }
+  await storage.remove(LAST_WORKSPACE_KEY);
 }
 
 /** Files and photos need the sign-in token; the web app's paths work under the API prefix. */
 export function fileSource(path: string) {
-  const baseUrl = `${session?.server}/api/v1${path}`;
-
-  // On web, headers don't work with Image component, so use token in URL
-  if (Platform.OS === 'web') {
-    const separator = path.includes('?') ? '&' : '?';
-    return {
-      uri: `${baseUrl}${separator}token=${session?.token}`,
-    };
-  }
-
   return {
-    uri: baseUrl,
+    uri: `${session?.server}/api/v1${path}`,
     headers: { Authorization: `Bearer ${session?.token}` },
   };
 }

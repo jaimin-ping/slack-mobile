@@ -1,8 +1,7 @@
 import { useFocusEffect } from '@react-navigation/native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { setStatusBarStyle } from 'expo-status-bar';
 import { ReactNode, useCallback } from 'react';
-import { StyleProp, ViewStyle } from 'react-native';
+import { StatusBar, StyleProp, ViewStyle } from 'react-native';
+import LinearGradient from 'react-native-linear-gradient';
 import { useTheme } from './ui';
 
 /**
@@ -24,9 +23,9 @@ export default function WorkspaceHeader({
 
   useFocusEffect(
     useCallback(() => {
-      setStatusBarStyle('light');
+      StatusBar.setBarStyle('light-content');
 
-      return () => setStatusBarStyle(isDark ? 'light' : 'dark');
+      return () => StatusBar.setBarStyle(isDark ? 'light-content' : 'dark-content');
     }, [isDark]),
   );
 

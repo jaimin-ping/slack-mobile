@@ -1,12 +1,14 @@
-import Ionicons from '@react-native-vector-icons/ionicons';
+import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import * as Clipboard from 'expo-clipboard';
-import * as FileSystem from 'expo-file-system';
-import * as MediaLibrary from 'expo-media-library';
-import * as Sharing from 'expo-sharing';
+import { CameraRoll } from '@react-native-camera-roll/camera-roll';
+import Clipboard from '@react-native-clipboard/clipboard';
 import { useMemo, useState } from 'react';
+import ReactNativeBlobUtil from 'react-native-blob-util';
+import Share from 'react-native-share';
 import {
   Alert,
+  PermissionsAndroid,
+  Platform,
   Dimensions,
   Image,
   Linking,
@@ -39,16 +41,25 @@ export default function ImageViewerScreen({
 
   const imageUri = fileSource(fileUrl).uri;
 
+  /** Downloads the (authenticated) image into the cache folder and returns its file:// uri. */
+  const downloadToCache = async () => {
+    const path = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/${fileName}`;
+    const headers = fileSource(fileUrl).headers;
+    const response = await ReactNativeBlobUtil.config({ path }).fetch('GET', imageUri, headers);
+
+    return `file://${response.path()}`;
+  };
+
   const handleShare = async () => {
     try {
-      if (await Sharing.isAvailableAsync()) {
-        // Download file first then share
-        const fileUri = FileSystem.cacheDirectory + fileName;
-        await FileSystem.downloadAsync(imageUri, fileUri);
-        await Sharing.shareAsync(fileUri);
-      }
+      // Download file first then share
+      const fileUri = await downloadToCache();
+      await Share.open({ url: fileUri });
     } catch (e) {
-      Alert.alert('Error', 'Could not share the file');
+      // Closing the share sheet rejects with a "User did not share" message.
+      if (!/did not share|cancel/i.test((e as Error)?.message ?? '')) {
+        Alert.alert('Error', 'Could not share the file');
+      }
     }
   };
 
@@ -59,7 +70,7 @@ export default function ImageViewerScreen({
 
   const handleCopyLink = async () => {
     setShowMenu(false);
-    await Clipboard.setStringAsync(imageUri);
+    Clipboard.setString(imageUri);
     Alert.alert('Copied', 'Link copied to clipboard');
   };
 
@@ -73,15 +84,18 @@ export default function ImageViewerScreen({
     setDownloading(true);
 
     try {
-      const { status } = await MediaLibrary.requestPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission needed', 'Please grant permission to save photos');
-        return;
+      // Android 13+ needs no storage permission to add a photo; older versions do.
+      if (Platform.OS === 'android' && Number(Platform.Version) < 33) {
+        const status = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE);
+
+        if (status !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert('Permission needed', 'Please grant permission to save photos');
+          return;
+        }
       }
 
-      const fileUri = FileSystem.cacheDirectory + fileName;
-      const { uri } = await FileSystem.downloadAsync(imageUri, fileUri);
-      await MediaLibrary.saveToLibraryAsync(uri);
+      const uri = await downloadToCache();
+      await CameraRoll.saveAsset(uri, { type: 'photo' });
       Alert.alert('Downloaded', 'Image saved to gallery');
     } catch (e) {
       Alert.alert('Error', 'Could not download the file');

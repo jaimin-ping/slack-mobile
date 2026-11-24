@@ -1,8 +1,9 @@
 import { useHeaderHeight } from '@react-navigation/elements';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import * as DocumentPicker from 'expo-document-picker';
-import * as ImagePicker from 'expo-image-picker';
-import Ionicons, { IoniconsIconName } from '@react-native-vector-icons/ionicons';
+import { errorCodes, isErrorWithCode, pick as pickDocument } from '@react-native-documents/picker';
+import Clipboard from '@react-native-clipboard/clipboard';
+import { launchImageLibrary } from 'react-native-image-picker';
+import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -19,7 +20,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
 import { api, Attachment, fileSource, getSession, Message } from '../api';
 import { RootStack } from '../navigation';
 import { listen } from '../realtime';
@@ -128,7 +128,6 @@ interface Upload {
   uri: string;
   name: string;
   type: string;
-  file?: File;
 }
 
 export default function ChatScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'Chat'>) {
@@ -411,16 +410,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         form.append('body', text);
         if (parentId) form.append('parent_id', String(parentId));
         outgoing.forEach((file) => {
-          // On web, use the File object directly if available
-          // On mobile, use the uri/name/type object format
-          if (file.file) {
-            form.append('files[]', file.file, file.name);
-          } else {
-            form.append(
-              'files[]',
-              { uri: file.uri, name: file.name, type: file.type } as unknown as Blob,
-            );
-          }
+          form.append('files[]', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
         });
 
         const message = await api<Message>(base, 'POST', form);
@@ -438,34 +428,36 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   };
 
   const pickImage = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    const result = await launchImageLibrary({ mediaType: 'photo', quality: 0.8, selectionLimit: 1 });
     const asset = result.assets?.[0];
 
-    if (!result.canceled && asset) {
+    if (!result.didCancel && asset?.uri) {
       setFiles((current) =>
         [...current, {
-          uri: asset.uri,
+          uri: asset.uri as string,
           name: asset.fileName ?? 'photo.jpg',
-          type: asset.mimeType ?? 'image/jpeg',
-          file: asset.file,
+          type: asset.type ?? 'image/jpeg',
         }].slice(0, 3),
       );
     }
   };
 
   const pickFile = async () => {
-    const result = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
-    const asset = result.assets?.[0];
+    try {
+      const [asset] = await pickDocument({ mode: 'import', allowMultiSelection: false });
 
-    if (!result.canceled && asset) {
+      if (!asset) return;
+
       setFiles((current) =>
         [...current, {
           uri: asset.uri,
-          name: asset.name,
-          type: asset.mimeType ?? 'application/octet-stream',
-          file: asset.file,
+          name: asset.name ?? 'file',
+          type: asset.type ?? 'application/octet-stream',
         }].slice(0, 3),
       );
+    } catch (e) {
+      if (isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) return;
+      setError((e as Error).message);
     }
   };
 
@@ -1047,7 +1039,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
                   onPress={async () => {
                     const session = getSession();
                     const link = `${session?.server}/w/${slug}/c/${channelId}/p/${selected.id}`;
-                    await Clipboard.setStringAsync(link);
+                    Clipboard.setString(link);
                     setSelected(null);
                     setNotice('Link copied to clipboard');
                   }}
@@ -1060,7 +1052,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
                 {/* Copy message */}
                 <Pressable
                   onPress={async () => {
-                    await Clipboard.setStringAsync(selected.body || '');
+                    Clipboard.setString(selected.body || '');
                     setSelected(null);
                     setNotice('Message copied to clipboard');
                   }}

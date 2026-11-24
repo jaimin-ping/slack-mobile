@@ -5,11 +5,8 @@ import {
   NavigationContainer,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { useFonts } from 'expo-font';
-import { StatusBar } from 'expo-status-bar';
-import { maybeCompleteAuthSession } from 'expo-web-browser';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, StatusBar, View } from 'react-native';
 import { loadSession, logout, Session, getLastWorkspace, saveLastWorkspace } from './src/api';
 import { RootStack } from './src/navigation';
 import { onNotificationOpened, registerForNotifications } from './src/notifications';
@@ -41,9 +38,6 @@ import ImageViewerScreen from './src/screens/ImageViewerScreen';
 import ShareFileScreen from './src/screens/ShareFileScreen';
 import { colors, ThemeProvider, useTheme } from './src/ui';
 
-// On the web, the sign-in window hands its result back to the page that opened it.
-maybeCompleteAuthSession();
-
 const Stack = createNativeStackNavigator<RootStack>();
 const navigation = createNavigationContainerRef<RootStack>();
 
@@ -71,8 +65,6 @@ function AppContent() {
     };
   }, [isDark, themeColors]);
   const [ready, setReady] = useState(false);
-  // Expo Go does not run config plugins, so the icon font is registered here instead.
-  const [fontsLoaded] = useFonts({ Ionicons: require('@react-native-vector-icons/ionicons/fonts/Ionicons.ttf') });
 
   const start = async (current: Session | null) => {
     if (current) {
@@ -110,7 +102,7 @@ function AppContent() {
     setSession(null);
   };
 
-  if (!ready || !fontsLoaded || !initialRoute) {
+  if (!ready || !initialRoute) {
     return (
       <View style={{ alignItems: 'center', backgroundColor: themeColors.dark, flex: 1, justifyContent: 'center' }}>
         <ActivityIndicator color="#fff" />
@@ -121,7 +113,7 @@ function AppContent() {
   if (!session) {
     return (
       <>
-        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
         <LoginScreen onSignedIn={start} />
       </>
     );
@@ -129,7 +121,7 @@ function AppContent() {
 
   return (
     <NavigationContainer ref={navigation} theme={navigationTheme}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <Stack.Navigator
         initialRouteName={initialRoute.name}
         screenOptions={{

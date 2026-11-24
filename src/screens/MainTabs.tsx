@@ -1,6 +1,6 @@
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import Ionicons, { IoniconsIconName } from '@react-native-vector-icons/ionicons';
+import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { useEffect, useMemo } from 'react';
 import { StyleSheet } from 'react-native';
 import { saveLastWorkspace } from '../api';

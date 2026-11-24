@@ -1,4 +1,4 @@
-import Ionicons, { IoniconsIconName } from '@react-native-vector-icons/ionicons';
+import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';

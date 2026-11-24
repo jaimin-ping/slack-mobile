@@ -1,5 +1,5 @@
 import WorkspaceHeader from '../WorkspaceHeader';
-import Ionicons from '@react-native-vector-icons/ionicons';
+import Ionicons from '../Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';

@@ -1,6 +1,6 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import * as ImagePicker from 'expo-image-picker';
-import Ionicons from '@react-native-vector-icons/ionicons';
+import { launchImageLibrary } from 'react-native-image-picker';
+import Ionicons from '../Ionicons';
 import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { api, Channel, fileSource, getSession, Message, User } from '../api';
@@ -347,13 +347,13 @@ export function ProfileScreen({ onSignOut }: { onSignOut: () => void }) {
   };
 
   const changePhoto = async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, allowsEditing: true, aspect: [1, 1] });
+    const result = await launchImageLibrary({ mediaType: 'photo', quality: 0.8, selectionLimit: 1 });
     const asset = result.assets?.[0];
 
-    if (result.canceled || !asset) return;
+    if (result.didCancel || !asset?.uri) return;
 
     const form = new FormData();
-    form.append('photo', (asset.file ?? { uri: asset.uri, name: asset.fileName ?? 'photo.jpg', type: asset.mimeType ?? 'image/jpeg' }) as unknown as Blob);
+    form.append('photo', { uri: asset.uri, name: asset.fileName ?? 'photo.jpg', type: asset.type ?? 'image/jpeg' } as unknown as Blob);
 
     await run(async () => {
       await api('/me/avatar', 'POST', form);

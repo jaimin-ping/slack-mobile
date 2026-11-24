@@ -1,7 +1,7 @@
-import * as Crypto from 'expo-crypto';
-import * as Linking from 'expo-linking';
-import * as WebBrowser from 'expo-web-browser';
+import { sha256 } from 'js-sha256';
+import { InAppBrowser } from 'react-native-inappbrowser-reborn';
 import { SERVER_URL } from './api';
+import { APP_SCHEME } from './config';
 
 export interface SsoGrant {
   code: string;
@@ -10,58 +10,74 @@ export interface SsoGrant {
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/** Unpadded base64url, written out because React Native has no btoa. */
+function base64Url(bytes: number[]): string {
+  let out = '';
+
+  for (let i = 0; i < bytes.length; i += 3) {
+    const chunk = (bytes[i] << 16) | ((bytes[i + 1] ?? 0) << 8) | (bytes[i + 2] ?? 0);
+
+    out += ALPHABET[(chunk >> 18) & 63] + ALPHABET[(chunk >> 12) & 63];
+    if (i + 1 < bytes.length) out += ALPHABET[(chunk >> 6) & 63];
+    if (i + 2 < bytes.length) out += ALPHABET[chunk & 63];
+  }
+
+  return out;
+}
+
+// crypto.getRandomValues is installed by react-native-get-random-values (imported in index.js).
+declare const crypto: { getRandomValues: (bytes: Uint8Array) => Uint8Array };
+
 /** Creates a PKCE challenge/verifier pair */
 async function createPkceChallenge(): Promise<{ verifier: string; challenge: string }> {
-  const verifier = hex(Crypto.getRandomBytes(32));
-  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, {
-    encoding: Crypto.CryptoEncoding.BASE64,
-  });
-  const challenge = digest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const verifier = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const challenge = base64Url(sha256.array(verifier));
+
   return { verifier, challenge };
 }
 
-/** Opens the provider in the system browser. The verifier never leaves the app until the exchange. */
-export async function openSso(): Promise<SsoGrant | null> {
+/** Reads one query parameter from a deep-link url such as pingchat://sso?code=abc. */
+function queryParam(url: string, name: string): string | undefined {
+  const query = url.split('#')[0].split('?')[1] ?? '';
+
+  for (const pair of query.split('&')) {
+    const [key, value = ''] = pair.split('=');
+
+    if (decodeURIComponent(key) === name) return decodeURIComponent(value.replace(/\+/g, ' '));
+  }
+
+  return undefined;
+}
+
+async function openProvider(path: string, redirectPath: string, failure: string): Promise<SsoGrant | null> {
   const { verifier, challenge } = await createPkceChallenge();
-  const redirect = Linking.createURL('sso');
+  const redirect = `${APP_SCHEME}://${redirectPath}`;
   const query = `challenge=${challenge}&redirect_uri=${encodeURIComponent(redirect)}`;
 
-  const result = await WebBrowser.openAuthSessionAsync(`${SERVER_URL}/sso/mobile?${query}`, redirect);
+  const result = await InAppBrowser.openAuth(`${SERVER_URL}${path}?${query}`, redirect, {
+    ephemeralWebSession: false,
+    showTitle: false,
+  });
 
-  if (result.type !== 'success') return null;
+  if (result.type !== 'success' || !result.url) return null;
 
-  const { code, error } = Linking.parse(result.url).queryParams ?? {};
+  const code = queryParam(result.url, 'code');
+  const error = queryParam(result.url, 'error');
 
-  if (typeof error === 'string') throw new Error(error);
-  if (typeof code !== 'string') throw new Error('Single sign-on did not work. Try again.');
+  if (error) throw new Error(error);
+  if (!code) throw new Error(failure);
 
   return { code, verifier };
 }
 
+/** Opens the provider in the system browser. The verifier never leaves the app until the exchange. */
+export function openSso(): Promise<SsoGrant | null> {
+  return openProvider('/sso/mobile', 'sso', 'Single sign-on did not work. Try again.');
+}
+
 /** Opens Google Sign-In in the system browser. Uses PKCE for security. */
-export async function openGoogle(): Promise<SsoGrant | null> {
-  const { verifier, challenge } = await createPkceChallenge();
-  // Use makeUrl for Expo Go compatibility (uses exp:// in development)
-  const redirect = Linking.createURL('google');
-  const query = `challenge=${challenge}&redirect_uri=${encodeURIComponent(redirect)}`;
-  const authUrl = `${SERVER_URL}/auth/google/mobile?${query}`;
-
-  console.log('Google OAuth - Server:', SERVER_URL);
-  console.log('Google OAuth - Redirect URI:', redirect);
-  console.log('Google OAuth - Challenge:', challenge);
-  console.log('Google OAuth - Full URL:', authUrl);
-  console.log('Google OAuth - Expected return URL prefix:', redirect);
-
-  const result = await WebBrowser.openAuthSessionAsync(authUrl, redirect);
-
-  console.log('Google OAuth - Result:', JSON.stringify(result));
-
-  if (result.type !== 'success') return null;
-
-  const { code, error } = Linking.parse(result.url).queryParams ?? {};
-
-  if (typeof error === 'string') throw new Error(error);
-  if (typeof code !== 'string') throw new Error('Google sign-in did not work. Try again.');
-
-  return { code, verifier };
+export function openGoogle(): Promise<SsoGrant | null> {
+  return openProvider('/auth/google/mobile', 'google', 'Google sign-in did not work. Try again.');
 }
