@@ -4,26 +4,28 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FlatList,
-  Image,
+  Alert,
   Modal,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, Channel, getSession, Message, User, Workspace, saveLastWorkspace } from '../api';
+import { api, Channel, getSession, groupDmName, Message, personName, User, Workspace, saveLastWorkspace } from '../api';
 import { RootStack } from '../navigation';
-import { listen } from '../realtime';
+import { ringHuddle, showHuddleNote } from '../huddleRing';
+import { WorkspaceIconImage } from './AdminScreens';
+import { listenStream, listenUser } from '../realtime';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
-import { Extras, setWorkspaceData } from '../workspaceData';
+import { Extras, getChannelMeta, setChannelRegistry, setWorkspaceData } from '../workspaceData';
 
 interface Bootstrap {
-  workspace: Workspace;
+  workspace: Workspace & { icon_url?: string | null };
   channels: Channel[];
   members: User[];
   extras: Extras;
@@ -101,19 +103,43 @@ function SectionHeader({
 }
 
 // Profile Menu Modal
+const PAUSES: [number, string][] = [
+  [30, '30 minutes'],
+  [60, '1 hour'],
+  [480, '8 hours'],
+  [1440, '24 hours'],
+  [0, 'Resume notifications'],
+];
+
 function ProfileMenu({
   visible,
   onClose,
   user,
   colors,
   onPreferences,
+  onChanged,
 }: {
   visible: boolean;
   onClose: () => void;
   user: User | undefined;
   colors: ThemeColors;
   onPreferences: () => void;
+  onChanged: () => void;
 }) {
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const away = !!user?.is_away;
+
+  const run = async (work: () => Promise<unknown>) => {
+    try {
+      await work();
+      onChanged();
+      setPauseOpen(false);
+      onClose();
+    } catch (e) {
+      Alert.alert('Error', (e as Error).message || 'Something went wrong');
+    }
+  };
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={menuStyles.backdrop} onPress={onClose}>
@@ -126,8 +152,8 @@ function ProfileMenu({
                 {user?.name || 'User'}
               </Text>
               <View style={menuStyles.statusRow}>
-                <View style={[menuStyles.statusDot, { backgroundColor: colors.online }]} />
-                <Text style={[menuStyles.statusText, { color: colors.muted }]}>Active</Text>
+                <View style={[menuStyles.statusDot, { backgroundColor: away ? colors.warning : colors.online }]} />
+                <Text style={[menuStyles.statusText, { color: colors.muted }]}>{away ? 'Away' : 'Active'}</Text>
               </View>
             </View>
           </View>
@@ -135,21 +161,47 @@ function ProfileMenu({
           <View style={[menuStyles.divider, { backgroundColor: colors.line }]} />
 
           {/* Menu Items */}
-          <Pressable style={menuStyles.menuItem}>
-            <Text style={menuStyles.menuIcon}>💻</Text>
-            <Text style={[menuStyles.menuText, { color: colors.text }]}>Working</Text>
-          </Pressable>
+          {user?.status_text === 'Working' ? (
+            <Pressable
+              style={menuStyles.menuItem}
+              onPress={() => run(() => api('/me/status', 'PATCH', { status_emoji: null, status_text: null }))}
+            >
+              <Text style={menuStyles.menuIcon}>💻</Text>
+              <Text style={[menuStyles.menuText, { color: colors.text }]}>Clear “Working” status</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              style={menuStyles.menuItem}
+              onPress={() => run(() => api('/me/status', 'PATCH', { status_emoji: '💻', status_text: 'Working' }))}
+            >
+              <Text style={menuStyles.menuIcon}>💻</Text>
+              <Text style={[menuStyles.menuText, { color: colors.text }]}>Working</Text>
+            </Pressable>
+          )}
 
-          <Pressable style={menuStyles.menuItem}>
+          <Pressable style={menuStyles.menuItem} onPress={() => run(() => api('/me/away', 'POST'))}>
             <Ionicons name="remove-circle-outline" size={20} color={colors.textSecondary} style={menuStyles.menuIcon} />
-            <Text style={[menuStyles.menuText, { color: colors.text }]}>Set yourself as away</Text>
+            <Text style={[menuStyles.menuText, { color: colors.text }]}>
+              {away ? 'Set yourself as active' : 'Set yourself as away'}
+            </Text>
           </Pressable>
 
-          <Pressable style={menuStyles.menuItem}>
+          <Pressable style={menuStyles.menuItem} onPress={() => setPauseOpen(!pauseOpen)}>
             <Ionicons name="notifications-off-outline" size={20} color={colors.textSecondary} style={menuStyles.menuIcon} />
             <Text style={[menuStyles.menuText, { color: colors.text }]}>Pause notifications</Text>
-            <Ionicons name="chevron-forward" size={18} color={colors.muted} style={menuStyles.menuArrow} />
+            <Ionicons name={pauseOpen ? 'chevron-down' : 'chevron-forward'} size={18} color={colors.muted} style={menuStyles.menuArrow} />
           </Pressable>
+
+          {pauseOpen &&
+            PAUSES.map(([minutes, label]) => (
+              <Pressable
+                key={minutes}
+                style={[menuStyles.menuItem, { paddingLeft: 52 }]}
+                onPress={() => run(() => api('/me/pause', 'POST', { minutes }))}
+              >
+                <Text style={[menuStyles.menuText, { color: colors.text }]}>{label}</Text>
+              </Pressable>
+            ))}
 
           <View style={[menuStyles.divider, { backgroundColor: colors.line }]} />
 
@@ -183,14 +235,26 @@ export default function HomeTab({ slug }: { slug: string }) {
   const [showFabMenu, setShowFabMenu] = useState(false);
   const [showWorkspaceSwitcher, setShowWorkspaceSwitcher] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [unreadActivity, setUnreadActivity] = useState(0);
+  const [showTodo, setShowTodo] = useState(false);
+  const [todoTitle, setTodoTitle] = useState('');
+  const [savingTodo, setSavingTodo] = useState(false);
   const stops = useRef(new Map<number, () => void>());
 
   const dynamicStyles = useMemo(() => createDynamicStyles(colors), [colors]);
+
+  // "Catch up" shows how many mentions and replies are still unread.
+  const refreshActivity = useCallback(() => {
+    api<{ read: boolean }[]>(`/w/${slug}/activity`)
+      .then((items) => setUnreadActivity(Array.isArray(items) ? items.filter((item) => !item.read).length : 0))
+      .catch(() => {});
+  }, [slug]);
 
   const load = useCallback(async () => {
     try {
       const next = await api<Bootstrap>(`/w/${slug}`);
       setWorkspaceData(next.members, next.extras);
+      setChannelRegistry(slug, next.channels, next.members);
       setData(next);
       setError(null);
 
@@ -200,10 +264,29 @@ export default function HomeTab({ slug }: { slug: string }) {
         initialSections[`section-${s.id}`] = true;
       });
       setSections(initialSections);
+
+      refreshActivity();
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [slug]);
+  }, [slug, refreshActivity]);
+
+  const addTodo = async () => {
+    const title = todoTitle.trim();
+    if (!title || savingTodo) return;
+
+    setSavingTodo(true);
+    try {
+      await api('/todos', 'POST', { title });
+      setTodoTitle('');
+      setShowTodo(false);
+      navigation.navigate('Todos');
+    } catch (e) {
+      Alert.alert('Error', (e as Error).message || 'Could not add the to-do');
+    } finally {
+      setSavingTodo(false);
+    }
+  };
 
   useEffect(() => {
     load();
@@ -221,23 +304,54 @@ export default function HomeTab({ slug }: { slug: string }) {
     data?.channels.forEach(({ id }) => {
       if (stops.current.has(id)) return;
 
-      stops.current.set(
-        id,
-        listen<Message>(`private-channel.${id}`, 'message.sent', (message) => {
-          if (message.parent_id !== null || message.user.id === me?.id) return;
+      const stopMessages = listenStream<Message>(id, 'message.sent', (message) => {
+        // Join and leave lines are never unread.
+        if (message.parent_id !== null || message.user.id === me?.id || message.event) return;
 
-          setData((current) =>
-            current && {
-              ...current,
-              channels: current.channels.map((c) =>
-                c.id === id ? { ...c, unread: c.unread + 1 } : c
-              ),
-            }
-          );
-        })
-      );
+        setData((current) =>
+          current && {
+            ...current,
+            channels: current.channels.map((c) =>
+              c.id === id ? { ...c, unread: c.unread + 1, hidden: false } : c
+            ),
+          }
+        );
+      });
+
+      // Somebody started a huddle here: ring, unless this conversation is muted or set to "Nothing".
+      const stopHuddle = listenStream<{ by: { id: number; name: string } }>(id, 'huddle.started', ({ by }) => {
+        const meta = getChannelMeta(id);
+
+        if (by.id === me?.id || !meta || meta.muted || meta.notifyLevel === 'nothing') return;
+
+        ringHuddle({ slug, channelId: id, title: meta.title, by: by.name, byId: by.id, invited: false });
+      });
+
+      // Someone answered the ring this person started: tell them.
+      const stopReply = listenStream<{ to: number; status: 'declined' | 'soon'; by: { name: string } }>(id, 'huddle.replied', (event) => {
+        if (event.to !== me?.id) return;
+
+        showHuddleNote(event.status === 'soon' ? `${event.by.name} will be there soon` : `${event.by.name} declined the huddle`);
+      });
+
+      stops.current.set(id, () => {
+        stopMessages();
+        stopHuddle();
+        stopReply();
+      });
     });
-  }, [data?.channels, me?.id]);
+  }, [data?.channels, me?.id, slug]);
+
+  // The person's own channel: the sidebar changed, they were removed, or something new needs their attention.
+  useEffect(() => {
+    const stopsOwn = [
+      listenUser('sidebar.changed', () => load()),
+      listenUser('member.removed', () => load()),
+      listenUser('activity.created', () => refreshActivity()),
+    ];
+
+    return () => stopsOwn.forEach((stop) => stop());
+  }, [load, refreshActivity]);
 
   useEffect(() => {
     const all = stops.current;
@@ -287,11 +401,18 @@ export default function HomeTab({ slug }: { slug: string }) {
     });
   };
 
-  const namedChannels = data?.channels.filter((c) => c.type !== 'dm') ?? [];
+  // A channel whose section has since been deleted would match no section and vanish from the list,
+  // so it counts as an ordinary channel instead.
+  const knownSections = new Set((data?.extras.sections ?? []).map((section) => section.id));
+  const namedChannels = (data?.channels.filter((c) => c.type !== 'dm') ?? []).map((c) =>
+    c.section_id && !knownSections.has(c.section_id) ? { ...c, section_id: null } : c,
+  );
   // Include current user in people list (for self-DM), put them first
   const otherPeople = data?.members.filter((m) => m.id !== me?.id) ?? [];
   const selfUser = data?.members.find((m) => m.id === me?.id);
   const people = selfUser ? [selfUser, ...otherPeople] : otherPeople;
+  // Guests cannot create channels (or add people); the server refuses, so the buttons are hidden.
+  const isGuest = selfUser?.role === 'guest';
 
   const renderChannel = (channel: Channel) => (
     <Pressable
@@ -335,7 +456,7 @@ export default function HomeTab({ slug }: { slug: string }) {
             !!dm?.unread && dynamicStyles.unreadText,
           ]}
         >
-          {person.name}{isSelf ? ' (you)' : ''}
+          {personName(person)}{isSelf ? ' (you)' : ''}
         </Text>
         {person.status_emoji && <Text>{person.status_emoji}</Text>}
         {!!dm?.unread && (
@@ -352,13 +473,17 @@ export default function HomeTab({ slug }: { slug: string }) {
       {/* Header */}
       <WorkspaceHeader style={[dynamicStyles.header, { paddingTop: insets.top + 12 }]}>
         <Pressable style={dynamicStyles.headerLeft} onPress={() => setShowWorkspaceSwitcher(true)}>
-          <View style={dynamicStyles.workspaceIcon}>
-            <Text style={dynamicStyles.workspaceIconText}>
-              {data?.workspace.name?.charAt(0) || 'P'}
-            </Text>
+          <View style={[dynamicStyles.workspaceIcon, styles.iconClip]}>
+            {data?.workspace.icon_url ? (
+              <WorkspaceIconImage iconUrl={data.workspace.icon_url} style={styles.iconFill} />
+            ) : (
+              <Text style={dynamicStyles.workspaceIconText}>
+                {data?.workspace.name?.charAt(0) || 'P'}
+              </Text>
+            )}
           </View>
           <Text style={dynamicStyles.workspaceName} numberOfLines={1}>
-            {data?.workspace.name || 'Ping Chat'}
+            {data?.workspace.name || 'Ping Slack'}
           </Text>
           <Ionicons name="chevron-down" size={20} color={colors.textBright} style={dynamicStyles.dropdownArrow} />
         </Pressable>
@@ -406,22 +531,20 @@ export default function HomeTab({ slug }: { slug: string }) {
           <QuickAccessCard
             icon="download-outline"
             title="Catch up"
-            subtitle="1 new"
+            subtitle={unreadActivity > 0 ? `${unreadActivity} new` : 'Caught up'}
             onPress={() => navigation.navigate('Activity', { slug })}
-            colors={colors}
-          />
-          <QuickAccessCard
-            icon="sparkles-outline"
-            title="Slackbot"
-            subtitle="Ask anything"
-            onPress={() => {}}
             colors={colors}
           />
           <QuickAccessCard
             icon="chatbubbles-outline"
             title="Threads"
-            subtitle="Caught up"
             onPress={() => navigation.navigate('Threads', { slug })}
+            colors={colors}
+          />
+          <QuickAccessCard
+            icon="checkmark-circle-outline"
+            title="To-dos"
+            onPress={() => navigation.navigate('Todos')}
             colors={colors}
           />
           <QuickAccessCard
@@ -440,7 +563,7 @@ export default function HomeTab({ slug }: { slug: string }) {
               title={section.name}
               isExpanded={sections[`section-${section.id}`] ?? true}
               onToggle={() => toggleSection(`section-${section.id}`)}
-              onAdd={() => navigation.navigate('NewChannel', { slug })}
+              onAdd={isGuest ? undefined : () => navigation.navigate('NewChannel', { slug })}
               colors={colors}
             />
             {sections[`section-${section.id}`] &&
@@ -455,12 +578,12 @@ export default function HomeTab({ slug }: { slug: string }) {
           title="Channels"
           isExpanded={sections.channels ?? true}
           onToggle={() => toggleSection('channels')}
-          onAdd={() => navigation.navigate('NewChannel', { slug })}
+          onAdd={isGuest ? undefined : () => navigation.navigate('NewChannel', { slug })}
           colors={colors}
         />
         {sections.channels &&
           namedChannels.filter((c) => !c.section_id).map(renderChannel)}
-        {sections.channels && (
+        {sections.channels && !isGuest && (
           <Pressable
             style={dynamicStyles.addChannelRow}
             onPress={() => navigation.navigate('NewChannel', { slug })}
@@ -479,6 +602,32 @@ export default function HomeTab({ slug }: { slug: string }) {
           colors={colors}
         />
         {sections.dms && people.map(renderPerson)}
+        {sections.dms &&
+          (data?.channels ?? [])
+            .filter(
+              (channel) =>
+                channel.type === 'dm' &&
+                channel.dm_user_id === null &&
+                !!channel.dm_user_ids?.length &&
+                (!channel.hidden || channel.unread > 0),
+            )
+            .map((group) => {
+              const title = groupDmName(group, data?.members ?? []);
+
+              return (
+                <Pressable key={group.id} style={dynamicStyles.channelRow} onPress={() => openChannel(group, title)}>
+                  <Ionicons name="people" size={20} color={colors.textSecondary} />
+                  <Text style={[dynamicStyles.channelName, !!group.unread && dynamicStyles.unreadText]} numberOfLines={1}>
+                    {title}
+                  </Text>
+                  {!!group.unread && (
+                    <View style={dynamicStyles.unreadBadge}>
+                      <Text style={dynamicStyles.unreadBadgeText}>{group.unread}</Text>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
         {sections.dms && people.length === 0 && (
           <Pressable
             style={dynamicStyles.addChannelRow}
@@ -494,7 +643,7 @@ export default function HomeTab({ slug }: { slug: string }) {
 
       {/* FAB */}
       <Pressable
-        style={[dynamicStyles.fab, { backgroundColor: colors.brand }]}
+        style={[dynamicStyles.fab, { backgroundColor: colors.action }]}
         onPress={() => setShowFabMenu(true)}
       >
         <Text style={dynamicStyles.fabIcon}>+</Text>
@@ -509,10 +658,10 @@ export default function HomeTab({ slug }: { slug: string }) {
               style={fabMenuStyles.menuItem}
               onPress={() => {
                 setShowFabMenu(false);
-                // TODO: Navigate to Add to-do screen
+                setShowTodo(true);
               }}
             >
-              <View style={[fabMenuStyles.iconContainer, { backgroundColor: colors.brand }]}>
+              <View style={[fabMenuStyles.iconContainer, { backgroundColor: colors.action }]}>
                 <Ionicons name="checkmark-circle-outline" size={22} color="#fff" />
               </View>
               <View style={fabMenuStyles.textContainer}>
@@ -521,7 +670,8 @@ export default function HomeTab({ slug }: { slug: string }) {
               </View>
             </Pressable>
 
-            {/* Channel */}
+            {/* Channel (guests cannot create one) */}
+            {!isGuest && (
             <Pressable
               style={fabMenuStyles.menuItem}
               onPress={() => {
@@ -529,7 +679,7 @@ export default function HomeTab({ slug }: { slug: string }) {
                 navigation.navigate('CreateChannel', { slug });
               }}
             >
-              <View style={[fabMenuStyles.iconContainer, { backgroundColor: colors.brand }]}>
+              <View style={[fabMenuStyles.iconContainer, { backgroundColor: colors.action }]}>
                 <Text style={fabMenuStyles.hashIcon}>#</Text>
               </View>
               <View style={fabMenuStyles.textContainer}>
@@ -537,10 +687,11 @@ export default function HomeTab({ slug }: { slug: string }) {
                 <Text style={[fabMenuStyles.menuSubtitle, { color: colors.muted }]}>Organize teams and work</Text>
               </View>
             </Pressable>
+            )}
 
             {/* Message Button */}
             <Pressable
-              style={[fabMenuStyles.messageButton, { backgroundColor: colors.brand }]}
+              style={[fabMenuStyles.messageButton, { backgroundColor: colors.action }]}
               onPress={() => {
                 setShowFabMenu(false);
                 navigation.navigate('NewMessage', { slug });
@@ -557,10 +708,45 @@ export default function HomeTab({ slug }: { slug: string }) {
       <ProfileMenu
         visible={showProfileMenu}
         onClose={() => setShowProfileMenu(false)}
-        user={me}
+        user={data?.members.find((member) => member.id === me?.id) ?? me}
         colors={colors}
         onPreferences={() => navigation.navigate('Preferences')}
+        onChanged={load}
       />
+
+      {/* Add to-do */}
+      <Modal visible={showTodo} transparent animationType="fade" onRequestClose={() => setShowTodo(false)}>
+        <Pressable
+          style={[fabMenuStyles.backdrop, { justifyContent: 'flex-start', paddingBottom: 0, paddingTop: 120 }]}
+          onPress={() => setShowTodo(false)}
+        >
+          <Pressable style={[fabMenuStyles.menu, { backgroundColor: colors.cardBg }]} onPress={() => {}}>
+            <Text style={[fabMenuStyles.menuTitle, { color: colors.text, marginBottom: 10 }]}>Add to-do</Text>
+            <TextInput
+              accessibilityLabel="To-do"
+              autoFocus
+              maxLength={255}
+              onChangeText={setTodoTitle}
+              onSubmitEditing={addTodo}
+              placeholder="What do you need to do?"
+              placeholderTextColor={colors.muted}
+              returnKeyType="done"
+              style={{ color: colors.text, backgroundColor: colors.inputBg, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 }}
+              value={todoTitle}
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 14 }}>
+              <Pressable onPress={() => setShowTodo(false)} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+                <Text style={{ color: colors.text, fontSize: 16, fontWeight: '600' }}>Cancel</Text>
+              </Pressable>
+              <Pressable disabled={!todoTitle.trim() || savingTodo} onPress={addTodo} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+                <Text style={{ color: todoTitle.trim() ? colors.primary : colors.muted, fontSize: 16, fontWeight: '600' }}>
+                  {savingTodo ? 'Adding…' : 'Add'}
+                </Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Workspace Switcher Modal */}
       <Modal
@@ -591,10 +777,23 @@ export default function HomeTab({ slug }: { slug: string }) {
                   }
                 }}
               >
-                <View style={[workspaceSwitcherStyles.workspaceIcon, { backgroundColor: colors.brand }]}>
-                  <Text style={workspaceSwitcherStyles.workspaceIconText}>
-                    {workspace.name.charAt(0)}
-                  </Text>
+                <View style={[workspaceSwitcherStyles.workspaceIcon, { backgroundColor: colors.brand }, styles.iconClip]}>
+                  {/* The list from the server may not carry icons; the open workspace's own icon is always known. */}
+                  {(workspace as Workspace & { icon_url?: string | null }).icon_url ||
+                  (workspace.slug === slug && data?.workspace.icon_url) ? (
+                    <WorkspaceIconImage
+                      iconUrl={
+                        workspace.slug === slug && data?.workspace.icon_url
+                          ? data.workspace.icon_url
+                          : (workspace as Workspace & { icon_url?: string | null }).icon_url
+                      }
+                      style={styles.iconFill}
+                    />
+                  ) : (
+                    <Text style={workspaceSwitcherStyles.workspaceIconText}>
+                      {workspace.name.charAt(0)}
+                    </Text>
+                  )}
                 </View>
                 <Text style={[workspaceSwitcherStyles.workspaceName, { color: colors.text }]}>
                   {workspace.name}
@@ -627,6 +826,9 @@ export default function HomeTab({ slug }: { slug: string }) {
 }
 
 const styles = StyleSheet.create({
+  // A workspace icon picture fills its tile and is cut to the tile's rounded corners.
+  iconClip: { overflow: 'hidden' },
+  iconFill: { height: '100%', width: '100%' },
   quickCard: {
     width: 108,
     padding: 10,

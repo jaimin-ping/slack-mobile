@@ -4,7 +4,9 @@ buildscript {
         minSdkVersion = 24
         compileSdkVersion = 37
         targetSdkVersion = 36
-        ndkVersion = "27.1.12297006"
+        // 28.2 so the packaged libc++_shared is as new as the one the Nitro libraries were compiled against
+        // (an older one crashes at launch: cannot locate symbol __cxa_init_primary_exception).
+        ndkVersion = "28.2.13676358"
         kotlinVersion = "2.2.0"
     }
     repositories {

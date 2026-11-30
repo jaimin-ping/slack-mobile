@@ -2,6 +2,7 @@ import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -9,8 +10,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { errorCodes, isErrorWithCode, pick as pickDocument } from '@react-native-documents/picker';
+import { launchImageLibrary } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, User, getSession } from '../api';
+import { api, Channel, personName, User, getSession } from '../api';
+import EmojiPicker from '../EmojiPicker';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -19,6 +23,14 @@ interface Member {
   user: User;
   selected: boolean;
 }
+
+interface Upload {
+  uri: string;
+  name: string;
+  type: string;
+}
+
+type Entry = { kind: 'person'; member: Member } | { kind: 'channel'; channel: Channel };
 
 export default function NewMessageScreen({
   navigation,
@@ -31,22 +43,29 @@ export default function NewMessageScreen({
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [members, setMembers] = useState<Member[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [channelId, setChannelId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [message, setMessage] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [files, setFiles] = useState<Upload[]>([]);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Guests can message one person at a time; the server refuses group DMs for them.
+  const [isGuest, setIsGuest] = useState(false);
 
   const loadMembers = useCallback(async () => {
     try {
-      const data = await api<{ members: User[] }>(`/w/${slug}`);
+      const data = await api<{ members: User[]; channels: Channel[] }>(`/w/${slug}`);
+      setIsGuest(data.members.find((m) => m.id === me?.id)?.role === 'guest');
       setMembers(
         data.members
           .filter((m) => m.id !== me?.id)
           .map((user) => ({ user, selected: false }))
       );
+      setChannels((data.channels ?? []).filter((c) => c.type !== 'dm'));
     } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+      setError((e as Error).message);
     }
   }, [slug, me?.id]);
 
@@ -54,62 +73,158 @@ export default function NewMessageScreen({
     loadMembers();
   }, [loadMembers]);
 
+  // A message goes either to people (one person is a DM, several make a group DM) or to one channel.
   const toggleMember = (userId: number) => {
+    setChannelId(null);
     setMembers((prev) =>
       prev.map((m) =>
-        m.user.id === userId ? { ...m, selected: !m.selected } : m
+        m.user.id === userId
+          ? { ...m, selected: !m.selected }
+          : isGuest
+            ? { ...m, selected: false }
+            : m
       )
     );
   };
 
-  const filteredMembers = members.filter(
-    (m) =>
-      m.user.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      m.user.email?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const pickChannel = (id: number) => {
+    setMembers((prev) => prev.map((m) => (m.selected ? { ...m, selected: false } : m)));
+    setChannelId((current) => (current === id ? null : id));
+  };
+
+  const needle = searchQuery.toLowerCase().replace(/^[#@]/, '');
+  const showPeople = !searchQuery.startsWith('#');
+  const showChannels = !searchQuery.startsWith('@');
+
+  const entries: Entry[] = [
+    ...(showPeople
+      ? members
+          .filter((m) => m.user.name.toLowerCase().includes(needle) || m.user.email?.toLowerCase().includes(needle))
+          .map((member): Entry => ({ kind: 'person', member }))
+      : []),
+    ...(showChannels
+      ? channels
+          .filter((c) => (c.name ?? '').toLowerCase().includes(needle))
+          .map((channel): Entry => ({ kind: 'channel', channel }))
+      : []),
+  ];
 
   const selectedMembers = members.filter((m) => m.selected);
+  const hasTarget = selectedMembers.length > 0 || channelId !== null;
+  const canSend = hasTarget && (!!message.trim() || files.length > 0) && !sending;
+
+  const attach = () =>
+    Alert.alert('Attach', undefined, [
+      {
+        text: 'Photo',
+        onPress: async () => {
+          const result = await launchImageLibrary({ mediaType: 'photo', quality: 0.8, selectionLimit: 1 });
+          const asset = result.assets?.[0];
+          if (!result.didCancel && asset?.uri) {
+            setFiles((current) =>
+              [...current, { uri: asset.uri as string, name: asset.fileName ?? 'photo.jpg', type: asset.type ?? 'image/jpeg' }].slice(0, 3),
+            );
+          }
+        },
+      },
+      {
+        text: 'File',
+        onPress: async () => {
+          try {
+            const [asset] = await pickDocument({ mode: 'import', allowMultiSelection: false });
+            if (asset) {
+              setFiles((current) =>
+                [...current, { uri: asset.uri, name: asset.name ?? 'file', type: asset.type ?? 'application/octet-stream' }].slice(0, 3),
+              );
+            }
+          } catch (e) {
+            if (isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) return;
+            setError((e as Error).message);
+          }
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
 
   const sendMessage = async () => {
-    if (!message.trim() || selectedMembers.length === 0) return;
+    if (!canSend) return;
+
+    setSending(true);
+    setError(null);
 
     try {
-      // For single user, create/get DM channel
-      if (selectedMembers.length === 1) {
-        const { channel_id } = await api<{ channel_id: number }>(
-          `/w/${slug}/dm/${selectedMembers[0].user.id}`,
-          'POST'
-        );
+      let target: number;
+      let title: string;
+      let channelType: 'public' | 'private' | 'dm' = 'dm';
+      let dmUser: { id: number; name: string; avatar_url?: string | null; status_emoji?: string | null } | undefined;
 
-        // Send the message
-        await api(`/w/${slug}/c/${channel_id}/messages`, 'POST', {
-          body: message.trim(),
+      if (channelId !== null) {
+        const channel = channels.find((c) => c.id === channelId);
+        target = channelId;
+        title = `#${channel?.name ?? ''}`;
+        channelType = channel?.type === 'private' ? 'private' : 'public';
+      } else if (selectedMembers.length === 1) {
+        const person = selectedMembers[0].user;
+        const result = await api<{ channel_id: number }>(`/w/${slug}/dm/${person.id}`, 'POST');
+        target = result.channel_id;
+        title = person.name;
+        dmUser = { id: person.id, name: person.name, avatar_url: person.avatar_url, status_emoji: person.status_emoji };
+      } else {
+        const result = await api<{ channel_id: number }>(`/w/${slug}/dm-group`, 'POST', {
+          user_ids: selectedMembers.map((m) => m.user.id),
         });
-
-        // Navigate to chat
-        navigation.replace('Chat', {
-          slug,
-          channelId: channel_id,
-          title: selectedMembers[0].user.name,
-        });
+        target = result.channel_id;
+        title = selectedMembers.map((m) => m.user.name).join(', ');
       }
+
+      const form = new FormData();
+      form.append('body', message.trim());
+      files.forEach((file) => {
+        form.append('files[]', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
+      });
+      await api(`/w/${slug}/c/${target}/messages`, 'POST', form);
+
+      navigation.replace('Chat', { slug, channelId: target, title, channelType, dmUser });
     } catch (e) {
-      console.error(e);
+      setError((e as Error).message || 'Could not send the message');
+      setSending(false);
     }
   };
 
-  const renderMember = ({ item }: { item: Member }) => (
-    <Pressable style={styles.memberRow} onPress={() => toggleMember(item.user.id)}>
-      <Avatar user={item.user} size={40} />
-      <View style={styles.memberInfo}>
-        <Text style={styles.memberName}>{item.user.name}</Text>
-        <Text style={styles.memberUsername}>{item.user.name}</Text>
-      </View>
-      <View style={[styles.checkbox, item.selected && styles.checkboxSelected]}>
-        {item.selected && <Ionicons name="checkmark" size={16} color="#fff" />}
-      </View>
-    </Pressable>
-  );
+  const renderEntry = ({ item }: { item: Entry }) => {
+    if (item.kind === 'channel') {
+      const { channel } = item;
+
+      return (
+        <Pressable style={styles.memberRow} onPress={() => pickChannel(channel.id)}>
+          <View style={styles.channelBadge}>
+            <Text style={styles.channelBadgeText}>{channel.type === 'private' ? '🔒' : '#'}</Text>
+          </View>
+          <View style={styles.memberInfo}>
+            <Text style={styles.memberName}>{channel.name}</Text>
+          </View>
+          <View style={[styles.checkbox, channelId === channel.id && styles.checkboxSelected]}>
+            {channelId === channel.id && <Ionicons name="checkmark" size={16} color="#fff" />}
+          </View>
+        </Pressable>
+      );
+    }
+
+    const { member } = item;
+
+    return (
+      <Pressable style={styles.memberRow} onPress={() => toggleMember(member.user.id)}>
+        <Avatar user={member.user} size={40} />
+        <View style={styles.memberInfo}>
+          <Text style={styles.memberName}>{personName(member.user)}</Text>
+          {!!member.user.email && <Text style={styles.memberUsername}>{member.user.email}</Text>}
+        </View>
+        <View style={[styles.checkbox, member.selected && styles.checkboxSelected]}>
+          {member.selected && <Ionicons name="checkmark" size={16} color="#fff" />}
+        </View>
+      </Pressable>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -134,20 +249,34 @@ export default function NewMessageScreen({
         />
       </View>
 
-      {/* External People Option */}
-      <Pressable style={styles.externalOption}>
-        <Ionicons name="people-outline" size={24} color={colors.textSecondary} />
-        <Text style={styles.externalText}>Message with external people</Text>
-      </Pressable>
-
-      {/* Members List */}
+      {/* People (one is a DM, several a group DM) or one channel */}
       <FlatList
-        data={filteredMembers}
-        keyExtractor={(item) => item.user.id.toString()}
-        renderItem={renderMember}
+        data={entries}
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(item) => (item.kind === 'person' ? `p${item.member.user.id}` : `c${item.channel.id}`)}
+        renderItem={renderEntry}
         style={styles.membersList}
         contentContainerStyle={styles.membersContent}
       />
+
+      {error && <Text style={styles.errorText}>{error}</Text>}
+
+      {files.length > 0 && (
+        <View style={styles.filesRow}>
+          {files.map((file, index) => (
+            <Pressable
+              key={`${file.name}-${index}`}
+              accessibilityLabel={`Remove ${file.name}`}
+              onPress={() => setFiles(files.filter((_, i) => i !== index))}
+              style={styles.fileChip}
+            >
+              <Ionicons name={file.type.startsWith('image/') ? 'image-outline' : 'document-outline'} size={15} color={colors.textSecondary} />
+              <Text numberOfLines={1} style={styles.fileChipText}>{file.name}</Text>
+              <Ionicons name="close-circle" size={16} color={colors.muted} />
+            </Pressable>
+          ))}
+        </View>
+      )}
 
       {/* Composer */}
       <View style={[styles.composer, { paddingBottom: insets.bottom + 10 }]}>
@@ -160,35 +289,44 @@ export default function NewMessageScreen({
           multiline
         />
         <View style={styles.composerRow}>
-          <Pressable style={styles.plusButton}>
+          <Pressable accessibilityLabel="Attach" onPress={attach} style={styles.plusButton}>
             <Ionicons name="add" size={22} color={colors.textSecondary} />
           </Pressable>
-          <Pressable style={styles.toolButton}>
-            <Text style={styles.toolText}>Aa</Text>
-          </Pressable>
-          <Pressable style={styles.toolButton}>
+          <Pressable accessibilityLabel="Emoji" onPress={() => setEmojiOpen(true)} style={styles.toolButton}>
             <Ionicons name="happy-outline" size={22} color={colors.textSecondary} />
           </Pressable>
-          <Pressable style={styles.toolButton}>
+          <Pressable accessibilityLabel="Mention" onPress={() => setMessage((text) => `${text}@`)} style={styles.toolButton}>
             <Ionicons name="at-outline" size={22} color={colors.textSecondary} />
           </Pressable>
-          <Pressable style={styles.slashButton}>
+          <Pressable accessibilityLabel="Slash command" onPress={() => setMessage((text) => `${text}/`)} style={styles.slashButton}>
             <Text style={styles.slashText}>/</Text>
           </Pressable>
           <View style={styles.spacer} />
           <Pressable
+            accessibilityLabel="Send"
             style={styles.sendButton}
             onPress={sendMessage}
-            disabled={!message.trim() || selectedMembers.length === 0}
+            disabled={!canSend}
           >
             <Ionicons
               name="send"
               size={22}
-              color={message.trim() && selectedMembers.length > 0 ? colors.primary : colors.muted}
+              color={canSend ? colors.primary : colors.muted}
             />
           </Pressable>
         </View>
       </View>
+
+      {emojiOpen && (
+        <EmojiPicker
+          allowCustom
+          onClose={() => setEmojiOpen(false)}
+          onPick={(emoji) => {
+            setEmojiOpen(false);
+            setMessage((text) => `${text}${emoji}`);
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -288,8 +426,8 @@ const createStyles = (colors: ThemeColors) =>
       justifyContent: 'center',
     },
     checkboxSelected: {
-      backgroundColor: colors.brand,
-      borderColor: colors.brand,
+      backgroundColor: colors.action,
+      borderColor: colors.action,
     },
     composer: {
       borderTopWidth: StyleSheet.hairlineWidth,
@@ -344,6 +482,47 @@ const createStyles = (colors: ThemeColors) =>
     },
     spacer: {
       flex: 1,
+    },
+    channelBadge: {
+      width: 40,
+      height: 40,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: colors.inputBg,
+    },
+    channelBadgeText: {
+      color: colors.textSecondary,
+      fontSize: 18,
+      fontWeight: '700',
+    },
+    errorText: {
+      color: colors.danger,
+      fontSize: 14,
+      marginHorizontal: 16,
+      marginTop: 6,
+    },
+    filesRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      marginHorizontal: 16,
+      marginTop: 8,
+    },
+    fileChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      maxWidth: 200,
+      backgroundColor: colors.inputBg,
+      borderRadius: 16,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    fileChipText: {
+      color: colors.text,
+      fontSize: 13,
+      flexShrink: 1,
     },
     sendButton: {
       padding: 8,

@@ -1,4 +1,4 @@
-import Ionicons, { IoniconsIconName } from '../Ionicons';
+import Ionicons from '../Ionicons';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
@@ -48,7 +48,7 @@ export default function HomeScreen({ navigation, route }: NativeStackScreenProps
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      title: data?.workspace.name ?? 'Ping Chat',
+      title: data?.workspace.name ?? 'Ping Slack',
       headerRight: () => (
         <View style={styles.headerActions}>
           <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Search', { slug })}>

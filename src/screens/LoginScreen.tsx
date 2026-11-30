@@ -1,8 +1,6 @@
-import Ionicons from '../Ionicons';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
@@ -10,12 +8,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ApiError, googleExchange, login, loginWithCode, sendLoginCode, Session, ssoExchange, ssoName } from '../api';
+import { ApiError, googleEnabled, googleExchange, login, loginWithCode, sendLoginCode, Session, ssoExchange, ssoName } from '../api';
 import { openGoogle, openSso, SsoGrant } from '../sso';
 import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 
-export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Session) => void }) {
+export default function LoginScreen({ onSignedIn, notice }: { onSignedIn: (session: Session) => void; notice?: string | null }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [email, setEmail] = useState('');
@@ -27,6 +25,7 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [provider, setProvider] = useState<string | null>(null);
+  const [googleOn, setGoogleOn] = useState(true);
   const [grant, setGrant] = useState<SsoGrant | null>(null);
   const [googleGrant, setGoogleGrant] = useState<SsoGrant | null>(null);
 
@@ -37,6 +36,11 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
     ssoName()
       .then((name) => current && setProvider(name))
       .catch(() => current && setProvider(null));
+
+    // The Google button only shows when the server has Google sign-in switched on.
+    googleEnabled()
+      .then((enabled) => current && setGoogleOn(enabled))
+      .catch(() => {});
 
     return () => {
       current = false;
@@ -49,11 +53,9 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
     let next: SsoGrant | null = null;
     try {
       next = await openGoogle();
-      console.log('Google Sign-In result:', next);
       if (next) onSignedIn(await googleExchange(next.code, next.verifier));
       else setBusy(false);
     } catch (e) {
-      console.error('Google Sign-In error:', e);
       if ((e as ApiError).twoFactorRequired) {
         setGoogleGrant(next);
         setNeedsCode(true);
@@ -112,7 +114,7 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.screen}>
       <View style={styles.card}>
-        <Text style={styles.title}>Ping Chat</Text>
+        <Text style={styles.title}>Ping Slack</Text>
 
         <Text style={styles.label}>Email</Text>
         <TextInput
@@ -170,6 +172,7 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
           </>
         )}
 
+        {!!notice && !error && <Text style={styles.error}>{notice}</Text>}
         {error && <Text style={styles.error}>{error}</Text>}
 
         <Pressable accessibilityRole="button" disabled={busy} onPress={submit} style={styles.button}>
@@ -188,7 +191,7 @@ export default function LoginScreen({ onSignedIn }: { onSignedIn: (session: Sess
           </Pressable>
         )}
 
-        {!grant && !googleGrant && (
+        {googleOn && !grant && !googleGrant && (
           <Pressable accessibilityRole="button" disabled={busy} onPress={signInWithGoogle} style={styles.googleButton}>
             <View style={styles.googleIconWrapper}>
               <Text style={styles.googleIcon}>G</Text>
@@ -220,7 +223,7 @@ const createStyles = (colors: ThemeColors) =>
     hint: { color: colors.textSecondary, fontSize: 14, marginTop: 12 },
     link: { alignItems: 'center', marginTop: 12, padding: 6 },
     linkText: { color: colors.accent, fontSize: 14, fontWeight: '600' },
-    button: { alignItems: 'center', backgroundColor: colors.brand, borderRadius: 8, marginTop: 16, padding: 13 },
+    button: { alignItems: 'center', backgroundColor: colors.action, borderRadius: 8, marginTop: 16, padding: 13 },
     ssoButton: { alignItems: 'center', borderColor: colors.line, borderRadius: 8, borderWidth: 1, marginTop: 10, padding: 12 },
     ssoText: { color: colors.text, fontSize: 15, fontWeight: '700' },
     buttonText: { color: '#ffffff', fontSize: 16, fontWeight: '700' },

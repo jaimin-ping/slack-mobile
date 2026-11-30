@@ -29,7 +29,7 @@ export default function ShareFileScreen({
   navigation,
   route,
 }: NativeStackScreenProps<RootStack, 'ShareFile'>) {
-  const { slug, fileId, fileName } = route.params;
+  const { slug, fileId } = route.params;
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const me = getSession()?.user;
@@ -37,7 +37,7 @@ export default function ShareFileScreen({
 
   const [targets, setTargets] = useState<ShareTarget[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
 
   const loadTargets = useCallback(async () => {
@@ -95,30 +95,25 @@ export default function ShareFileScreen({
 
     setSending(true);
     try {
-      // Share to each selected target
+      // The server shares the real file; every target is a conversation id (a person means their DM).
+      const share_to: { type: 'channel' | 'dm'; id: number }[] = [];
+
       for (const target of selectedTargets) {
         if (target.type === 'channel') {
-          await api(`/w/${slug}/c/${target.id}/messages`, 'POST', {
-            body: `Shared a file: ${fileName}`,
-            file_ids: [fileId],
-          });
+          share_to.push({ type: 'channel', id: target.id });
         } else {
-          // For users, create/get DM first then share
-          const { channel_id } = await api<{ channel_id: number }>(
-            `/w/${slug}/dm/${target.id}`,
-            'POST'
-          );
-          await api(`/w/${slug}/c/${channel_id}/messages`, 'POST', {
-            body: `Shared a file: ${fileName}`,
-            file_ids: [fileId],
-          });
+          // For users, create/get the DM first
+          const { channel_id } = await api<{ channel_id: number }>(`/w/${slug}/dm/${target.id}`, 'POST');
+          share_to.push({ type: 'dm', id: channel_id });
         }
       }
+
+      await api(`/attachments/${fileId}/share`, 'POST', { share_to });
 
       Alert.alert('Shared', `File shared with ${selectedTargets.length} recipient(s)`);
       navigation.goBack();
     } catch (e) {
-      Alert.alert('Error', 'Could not share the file');
+      Alert.alert('Error', (e as Error).message || 'Could not share the file');
     } finally {
       setSending(false);
     }

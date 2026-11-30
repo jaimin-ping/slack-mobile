@@ -16,13 +16,37 @@ export interface User {
   status_emoji?: string | null;
   status_text?: string | null;
   is_away?: boolean;
+  /** Shown instead of `name` wherever a person appears (mentions still use the full name). */
+  display_name?: string | null;
+  title?: string | null;
+  phone?: string | null;
+  /** IANA name such as "Asia/Kolkata". */
+  timezone?: string | null;
+  role?: 'owner' | 'admin' | 'member' | 'guest';
+  name_pronunciation?: string | null;
+  skype?: string | null;
+  start_date?: string | null;
+  name_recording_url?: string | null;
+  in_dnd?: boolean;
+  /** My own preferences, returned by `/me` only. */
+  theme?: 'light' | 'dark' | 'system';
+  dnd_from?: string | null;
+  dnd_to?: string | null;
+  dnd_until?: string | null;
+  notification_keywords?: string | null;
+  email_notifications?: boolean;
 }
+
+/** The name to show for a person: their display name when they set one. */
+export const personName = (user: Pick<User, 'name' | 'display_name'>): string => user.display_name?.trim() || user.name;
 
 export interface Workspace {
   id: number;
   name: string;
   slug: string;
   is_owner?: boolean;
+  /** Path of the workspace picture (authenticated; use fileSource), or null. */
+  icon_url?: string | null;
 }
 
 export interface Channel {
@@ -30,10 +54,28 @@ export interface Channel {
   name: string | null;
   type: 'public' | 'private' | 'dm';
   dm_user_id: number | null;
+  /** Group DM: everyone except me. Null for channels and one-to-one DMs. */
+  dm_user_ids?: number[] | null;
+  /** WebSocket name ("channel.42", "channel.42.3" after someone was removed). Subscribe to "private-" + stream. */
+  stream?: string;
+  notify_level?: 'all' | 'mentions' | 'nothing';
+  /** A closed DM that stays out of the sidebar until someone writes again. */
+  hidden?: boolean;
   unread: number;
   section_id: number | null;
   muted?: boolean;
 }
+
+/** The title of a group DM: the other people's names, joined with commas. */
+export const groupDmName = (channel: Channel, members: User[]): string =>
+  (channel.dm_user_ids ?? [])
+    .map((id) => {
+      const member = members.find((candidate) => candidate.id === id);
+
+      return member ? personName(member) : undefined;
+    })
+    .filter(Boolean)
+    .join(', ') || 'Group message';
 
 export interface Attachment {
   id: number;
@@ -41,6 +83,46 @@ export interface Attachment {
   size: number;
   is_image: boolean;
   url: string;
+  /** image | pdf | video | audio | file */
+  kind?: 'image' | 'pdf' | 'video' | 'audio' | 'file';
+  mime?: string;
+}
+
+export interface HuddleSummary {
+  id: number;
+  active: boolean;
+  started_at: string;
+  ended_at: string | null;
+  duration_seconds: number | null;
+  /** Everyone who joined, in join order. */
+  participant_ids: number[];
+  /** People in it right now. */
+  active_ids: number[];
+}
+
+/** The chat line for a buzz: who was buzzed, why, and each person's answer. */
+export interface BuzzSummary {
+  batch: string;
+  reason: 'client_call' | 'emergency' | 'need_you' | 'custom';
+  message: string | null;
+  expires_at: string;
+  people: {
+    id: number;
+    name: string;
+    status: 'ringing' | 'answered' | 'cancelled' | 'missed';
+    reply: 'coming' | 'call_me' | 'five_min' | 'cant' | null;
+    quiet: boolean;
+    answered_at: string | null;
+  }[];
+}
+
+export interface Poll {
+  id: number;
+  question: string;
+  multiple: boolean;
+  closed: boolean;
+  voters: number;
+  options: { text: string; voter_ids: number[] }[];
 }
 
 export interface Card {
@@ -66,6 +148,20 @@ export interface Message {
   attachments: Attachment[];
   reply_count: number;
   parent_reply_count: number | null;
+  /** A thread reply that was also sent to the channel. */
+  also_in_channel?: boolean;
+  thread_parent?: { id: number; user_name: string; excerpt: string } | null;
+  /** Set on a huddle's message; show it instead of the body. */
+  huddle?: HuddleSummary | null;
+  /** A grey line such as "Name joined #ops." (user is who it is about). Never unread, never notifies. */
+  event?: 'joined' | 'left' | 'removed' | 'buzz' | null;
+  /** On a buzz line (event "buzz"): who was buzzed and each answer, kept live by the server. */
+  buzz?: BuzzSummary | null;
+  /** Up to 5 people who replied in the thread, newest first. */
+  reply_user_ids?: number[];
+  pinned_by?: number | null;
+  pinned_at?: string | null;
+  poll?: Poll | null;
 }
 
 export interface Session {
@@ -106,6 +202,13 @@ export class ApiError extends Error {
   }
 }
 
+let endedHandler: ((message: string | null) => void) | null = null;
+
+/** The app registers one handler: it clears the stored token and shows the sign-in screen (with the message, if any). */
+export function onSessionEnded(handler: ((message: string | null) => void) | null) {
+  endedHandler = handler;
+}
+
 async function send<T>(token: string | null, path: string, method: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
@@ -130,6 +233,11 @@ async function send<T>(token: string | null, path: string, method: string, body?
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
+    // A token that no longer works (unused for 90 days, revoked) or a deactivated account: sign in again.
+    if (token && (response.status === 401 || (response.status === 403 && data?.deactivated))) {
+      endedHandler?.(response.status === 403 ? (data?.message ?? 'Your account has been deactivated.') : null);
+    }
+
     throw new ApiError(data?.message ?? 'Something went wrong. Try again.', response.status, Boolean(data?.two_factor_required));
   }
 
@@ -147,7 +255,7 @@ export async function login(email: string, password: string, code?: string): Pro
     email: email.trim().toLowerCase(),
     password,
     code: code || undefined,
-    device_name: `Ping Chat ${Platform.OS}`,
+    device_name: `Ping Slack ${Platform.OS}`,
   });
 
   return remember(data);
@@ -163,7 +271,7 @@ export async function loginWithCode(email: string, code: string, twoFactorCode?:
     email: email.trim().toLowerCase(),
     code: code.trim(),
     two_factor_code: twoFactorCode || undefined,
-    device_name: `Ping Chat ${Platform.OS}`,
+    device_name: `Ping Slack ${Platform.OS}`,
   });
 
   return remember(data);
@@ -188,7 +296,7 @@ export async function ssoExchange(code: string, verifier: string, twoFactorCode?
     code,
     verifier,
     two_factor_code: twoFactorCode || undefined,
-    device_name: `Ping Chat ${Platform.OS}`,
+    device_name: `Ping Slack ${Platform.OS}`,
   });
 
   return remember(data);
@@ -210,7 +318,7 @@ export async function googleExchange(code: string, verifier: string, twoFactorCo
     code,
     verifier,
     two_factor_code: twoFactorCode || undefined,
-    device_name: `Ping Chat ${Platform.OS}`,
+    device_name: `Ping Slack ${Platform.OS}`,
   });
 
   return remember(data);
@@ -244,4 +352,3 @@ export function fileSource(path: string) {
     headers: { Authorization: `Bearer ${session?.token}` },
   };
 }
-

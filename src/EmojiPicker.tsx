@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { FlatList, Image, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Image, Modal, Pressable, StyleSheet, Text, TextInput } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import emojiData from 'unicode-emoji-json/data-by-emoji.json';
 import { fileSource } from './api';
+import { useDisplay, withTone } from './displaySettings';
 import { useTheme } from './ui';
 import { ThemeColors } from './theme';
 import { getExtras } from './workspaceData';
@@ -33,7 +35,10 @@ export default function EmojiPicker({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  // The sheet reaches the bottom of the screen, behind the system navigation bar on three-button phones.
+  const bottomInset = useSafeAreaInsets().bottom;
   const [term, setTerm] = useState('');
+  const { tone } = useDisplay();
 
   const items = useMemo(() => {
     const custom: Item[] = allowCustom
@@ -47,7 +52,7 @@ export default function EmojiPicker({
   return (
     <Modal animationType="slide" onRequestClose={onClose} transparent visible>
       <Pressable onPress={onClose} style={styles.backdrop}>
-        <Pressable style={styles.sheet}>
+        <Pressable style={[styles.sheet, { paddingBottom: 12 + bottomInset }]}>
           <TextInput
             accessibilityLabel="Search emoji"
             autoCapitalize="none"
@@ -65,10 +70,10 @@ export default function EmojiPicker({
             renderItem={({ item }) => (
               <Pressable
                 accessibilityLabel={item.name}
-                onPress={() => onPick(item.emoji ?? `:${item.name}:`)}
+                onPress={() => onPick(item.emoji ? withTone(item.emoji, tone) : `:${item.name}:`)}
                 style={styles.cell}
               >
-                {item.url ? <Image source={fileSource(item.url)} style={styles.image} /> : <Text style={styles.emoji}>{item.emoji}</Text>}
+                {item.url ? <Image source={fileSource(item.url)} style={styles.image} /> : <Text style={styles.emoji}>{item.emoji ? withTone(item.emoji, tone) : ''}</Text>}
               </Pressable>
             )}
           />

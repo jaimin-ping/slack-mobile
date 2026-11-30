@@ -1,7 +1,8 @@
 import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { setDensity, setSkinTone, useDisplay, withTone } from '../displaySettings';
 import { RootStack } from '../navigation';
 import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -17,6 +18,9 @@ export default function PreferencesScreen({ navigation }: NativeStackScreenProps
     trueDark: 'True dark',
   }[colorMode];
 
+  const display = useDisplay();
+  const [picker, setPicker] = useState<null | 'density' | 'tone'>(null);
+
   return (
     <ScrollView style={styles.screen}>
       {/* Notifications Section */}
@@ -31,20 +35,7 @@ export default function PreferencesScreen({ navigation }: NativeStackScreenProps
           </View>
           <View style={styles.rowContent}>
             <Text style={styles.rowTitle}>Notifications</Text>
-            <Text style={styles.rowSubtitle}>Customize your push notifications</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-        </Pressable>
-
-        <View style={styles.divider} />
-
-        <Pressable style={styles.row}>
-          <View style={styles.rowIcon}>
-            <Ionicons name="star-outline" size={20} color={colors.textSecondary} />
-          </View>
-          <View style={styles.rowContent}>
-            <Text style={styles.rowTitle}>VIP</Text>
-            <Text style={styles.rowSubtitle}>Manage your VIPs</Text>
+            <Text style={styles.rowSubtitle}>Pause notifications and manage push on this phone</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
@@ -69,111 +60,82 @@ export default function PreferencesScreen({ navigation }: NativeStackScreenProps
 
         <View style={styles.divider} />
 
-        <Pressable style={styles.row}>
-          <View style={styles.rowIcon}>
-            <Ionicons name="hand-left-outline" size={20} color={colors.textSecondary} />
-          </View>
-          <View style={styles.rowContent}>
-            <Text style={styles.rowTitle}>Default emoji skin tone</Text>
-            <Text style={styles.rowSubtitle}>hand</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-        </Pressable>
-
-        <View style={styles.divider} />
-
-        <Pressable style={styles.row}>
+        <Pressable style={styles.row} onPress={() => setPicker('density')}>
           <View style={styles.rowIcon}>
             <Ionicons name="chatbubble-outline" size={20} color={colors.textSecondary} />
           </View>
           <View style={styles.rowContent}>
             <Text style={styles.rowTitle}>Message display</Text>
-            <Text style={styles.rowSubtitle}>Modify image & typing display</Text>
+            <Text style={styles.rowSubtitle}>{display.density === 'compact' ? 'Compact' : 'Clean'}</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
 
         <View style={styles.divider} />
 
-        <View style={styles.row}>
+        <Pressable style={styles.row} onPress={() => setPicker('tone')}>
           <View style={styles.rowIcon}>
-            <Ionicons name="link-outline" size={20} color={colors.textSecondary} />
+            <Ionicons name="hand-left-outline" size={20} color={colors.textSecondary} />
           </View>
           <View style={styles.rowContent}>
-            <Text style={styles.rowTitle}>Underline links</Text>
-            <Text style={styles.rowSubtitle}>Websites and hyperlinks will be underlined in conversations</Text>
-          </View>
-          <Switch
-            value={false}
-            trackColor={{ false: colors.line, true: colors.accent }}
-            thumbColor="#fff"
-          />
-        </View>
-      </View>
-
-      {/* Accessibility Section */}
-      <Text style={styles.sectionTitle}>Accessibility</Text>
-      <View style={styles.section}>
-        <View style={styles.row}>
-          <View style={styles.rowIcon}>
-            <Ionicons name="image-outline" size={20} color={colors.textSecondary} />
-          </View>
-          <View style={styles.rowContent}>
-            <Text style={styles.rowTitle}>Allow animated images & emoji</Text>
-            <Text style={styles.rowSubtitle}>This only affects what you see</Text>
-          </View>
-          <Switch
-            value={true}
-            trackColor={{ false: colors.line, true: colors.accent }}
-            thumbColor="#fff"
-          />
-        </View>
-
-        <View style={styles.divider} />
-
-        <View style={styles.row}>
-          <View style={styles.rowIcon}>
-            <Ionicons name="megaphone-outline" size={20} color={colors.textSecondary} />
-          </View>
-          <View style={styles.rowContent}>
-            <Text style={styles.rowTitle}>Announce incoming calls</Text>
-            <Text style={styles.rowSubtitle}>Read caller name aloud</Text>
-          </View>
-          <Switch
-            value={false}
-            trackColor={{ false: colors.line, true: colors.accent }}
-            thumbColor="#fff"
-          />
-        </View>
-      </View>
-
-      {/* Advanced Section */}
-      <Text style={styles.sectionTitle}>Advanced</Text>
-      <View style={styles.section}>
-        <Pressable style={styles.row}>
-          <View style={styles.rowIcon}>
-            <Ionicons name="build-outline" size={20} color={colors.textSecondary} />
-          </View>
-          <View style={styles.rowContent}>
-            <Text style={styles.rowTitle}>Advanced settings</Text>
-            <Text style={styles.rowSubtitle}>Developer options and debugging</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-        </Pressable>
-
-        <View style={styles.divider} />
-
-        <Pressable style={styles.row}>
-          <View style={styles.rowIcon}>
-            <Ionicons name="help-circle-outline" size={20} color={colors.textSecondary} />
-          </View>
-          <View style={styles.rowContent}>
-            <Text style={styles.rowTitle}>Help & feedback</Text>
+            <Text style={styles.rowTitle}>Default emoji skin tone</Text>
+            <Text style={styles.rowSubtitle}>{withTone('👍', display.tone)}</Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
       </View>
 
+      <Modal animationType="fade" onRequestClose={() => setPicker(null)} transparent visible={picker !== null}>
+        <Pressable onPress={() => setPicker(null)} style={styles.backdrop}>
+          <View style={styles.sheet}>
+            {picker === 'density' && (
+              <>
+                <Text style={styles.sheetTitle}>Message display</Text>
+                {([['clean', 'Clean', 'Big avatars and room to breathe'], ['compact', 'Compact', 'Small avatars and tighter lines']] as const).map(([value, label, hint]) => (
+                  <Pressable
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: display.density === value }}
+                    onPress={() => {
+                      setDensity(value);
+                      setPicker(null);
+                    }}
+                    style={styles.choice}
+                  >
+                    <View style={styles.rowContent}>
+                      <Text style={styles.rowTitle}>{label}</Text>
+                      <Text style={styles.rowSubtitle}>{hint}</Text>
+                    </View>
+                    {display.density === value && <Ionicons name="checkmark" size={20} color={colors.accent} />}
+                  </Pressable>
+                ))}
+              </>
+            )}
+            {picker === 'tone' && (
+              <>
+                <Text style={styles.sheetTitle}>Default emoji skin tone</Text>
+                <View style={styles.toneRow}>
+                  {[0, 1, 2, 3, 4, 5].map((tone) => (
+                    <Pressable
+                      key={tone}
+                      accessibilityLabel={tone === 0 ? 'Default' : `Skin tone ${tone}`}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: display.tone === tone }}
+                      onPress={() => {
+                        setSkinTone(tone);
+                        setPicker(null);
+                      }}
+                      style={[styles.tone, display.tone === tone && styles.toneOn]}
+                    >
+                      <Text style={styles.toneEmoji}>{withTone('👍', tone)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
+          </View>
+        </Pressable>
+      </Modal>
       <View style={{ height: 40 }} />
     </ScrollView>
   );
@@ -231,6 +193,14 @@ const createStyles = (colors: ThemeColors) =>
       color: colors.muted,
       fontSize: 20,
     },
+    backdrop: { backgroundColor: 'rgba(0,0,0,0.6)', flex: 1, justifyContent: 'center', padding: 24 },
+    sheet: { backgroundColor: colors.cardBg, borderRadius: 14, padding: 18 },
+    sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '700', marginBottom: 10 },
+    choice: { alignItems: 'center', flexDirection: 'row', paddingVertical: 12 },
+    toneRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, justifyContent: 'center' },
+    tone: { alignItems: 'center', borderColor: 'transparent', borderRadius: 12, borderWidth: 2, height: 52, justifyContent: 'center', width: 52 },
+    toneOn: { borderColor: colors.accent },
+    toneEmoji: { fontSize: 28 },
     divider: {
       backgroundColor: colors.line,
       height: StyleSheet.hairlineWidth,

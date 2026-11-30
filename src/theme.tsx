@@ -8,6 +8,8 @@ export interface ThemeColors {
   brand: string;
   /** Slack's action green, used for the send button and primary buttons. */
   primary: string;
+  /** Fill for buttons and selected pills: the brand purple, lifted a little on dark themes so it stays visible. */
+  action: string;
   /** The two stops of the workspace header gradient, top-left to bottom-right. */
   headerFrom: string;
   headerTo: string;
@@ -43,6 +45,7 @@ export interface ThemeColors {
 export const lightTheme: ThemeColors = {
   brand: '#611f69',
   primary: '#007a5a',
+  action: '#611f69',
   headerFrom: '#3f0e40',
   headerTo: '#2f4318',
   dark: '#ffffff',
@@ -71,6 +74,7 @@ export const lightTheme: ThemeColors = {
 export const darkTheme: ThemeColors = {
   brand: '#611f69',
   primary: '#007a5a',
+  action: '#7b3b84',
   headerFrom: '#3f0e40',
   headerTo: '#2f4318',
   dark: '#1a1d21',
@@ -99,6 +103,7 @@ export const darkTheme: ThemeColors = {
 export const trueDarkTheme: ThemeColors = {
   brand: '#611f69',
   primary: '#007a5a',
+  action: '#7b3b84',
   headerFrom: '#000000',
   headerTo: '#000000',
   dark: '#000000',

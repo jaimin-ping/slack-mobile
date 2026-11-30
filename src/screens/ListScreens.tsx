@@ -5,6 +5,7 @@ import { api, Message, Workspace, saveLastWorkspace } from '../api';
 import { RootStack } from '../navigation';
 import { time, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+import { WorkspaceIconImage } from './AdminScreens';
 
 function Row({ label, title, body, onPress }: { label: string; title: string; body: string; onPress: () => void }) {
   const { colors } = useTheme();
@@ -55,8 +56,16 @@ export function WorkspacesScreen({
               await saveLastWorkspace(item.slug);
               navigation.navigate('Home', { slug: item.slug });
             }}
-            style={styles.row}
+            style={[styles.row, styles.workspaceRow]}
           >
+            {/* The icon, when the server sends one; the letter tile otherwise. */}
+            <View style={styles.workspaceTile}>
+              {(item as Workspace & { icon_url?: string | null }).icon_url ? (
+                <WorkspaceIconImage iconUrl={(item as Workspace & { icon_url?: string | null }).icon_url} style={styles.workspaceImage} />
+              ) : (
+                <Text style={styles.workspaceLetter}>{item.name.charAt(0).toUpperCase()}</Text>
+              )}
+            </View>
             <Text style={styles.title}>{item.name}</Text>
           </Pressable>
         )}
@@ -142,7 +151,9 @@ export function SearchScreen({ navigation, route }: NativeStackScreenProps<RootS
         autoCapitalize="none"
         autoFocus
         onChangeText={setQuery}
-        placeholder="Search messages"
+        onSubmitEditing={() => query.trim().length >= 2 && navigation.navigate('SearchResults', { slug, q: query.trim() })}
+        placeholder="Search messages. Try from:@name in:#channel has:file"
+        returnKeyType="search"
         style={styles.search}
         value={query}
       />
@@ -150,6 +161,18 @@ export function SearchScreen({ navigation, route }: NativeStackScreenProps<RootS
         data={results ?? []}
         keyExtractor={(item) => String(item.id)}
         ListEmptyComponent={results ? <Text style={styles.empty}>No messages found.</Text> : undefined}
+        ListHeaderComponent={
+          results ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => navigation.navigate('SearchResults', { slug, q: query.trim() })}
+              style={styles.row}
+            >
+              <Text style={styles.title}>See all results</Text>
+              <Text style={styles.label}>Messages, files and people, with filters</Text>
+            </Pressable>
+          ) : undefined
+        }
         renderItem={({ item }) => (
           <Row
             label={item.channel_label}
@@ -174,6 +197,18 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     screen: { backgroundColor: colors.dark, flex: 1 },
     row: { borderBottomColor: colors.line, borderBottomWidth: 1, padding: 14 },
+    workspaceRow: { alignItems: 'center', flexDirection: 'row', gap: 12 },
+    workspaceTile: {
+      alignItems: 'center',
+      backgroundColor: colors.brand,
+      borderRadius: 10,
+      height: 40,
+      justifyContent: 'center',
+      overflow: 'hidden',
+      width: 40,
+    },
+    workspaceImage: { height: '100%', width: '100%' },
+    workspaceLetter: { color: '#ffffff', fontSize: 18, fontWeight: '700' },
     label: { color: colors.textSecondary, fontSize: 12, marginBottom: 2 },
     title: { color: colors.text, fontSize: 16, fontWeight: '700' },
     body: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },

@@ -3,12 +3,13 @@ import Ionicons from '../Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, Channel, getSession, User } from '../api';
+import { api, Channel, getSession, groupDmName, personName, User } from '../api';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+import { setChannelRegistry } from '../workspaceData';
 
 interface DMData {
   channels: Channel[];
@@ -23,11 +24,13 @@ export default function DMsTab({ slug }: { slug: string }) {
 
   const [data, setData] = useState<DMData | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [term, setTerm] = useState('');
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const load = useCallback(async () => {
     try {
       const result = await api<{ channels: Channel[]; members: User[] }>(`/w/${slug}`);
+      setChannelRegistry(slug, result.channels, result.members);
       setData({
         channels: result.channels.filter((c) => c.type === 'dm'),
         members: result.members,
@@ -60,7 +63,18 @@ export default function DMsTab({ slug }: { slug: string }) {
   // Include current user for self-DM, put them first
   const otherPeople = data?.members.filter((m) => m.id !== me?.id) ?? [];
   const selfUser = data?.members.find((m) => m.id === me?.id);
-  const people = selfUser ? [selfUser, ...otherPeople] : otherPeople;
+  const everyone = selfUser ? [selfUser, ...otherPeople] : otherPeople;
+  const needle = term.trim().toLowerCase();
+  const groups = (data?.channels ?? []).filter(
+    (channel) =>
+      channel.dm_user_id === null &&
+      !!channel.dm_user_ids?.length &&
+      (!channel.hidden || channel.unread > 0) &&
+      (!needle || groupDmName(channel, data?.members ?? []).toLowerCase().includes(needle)),
+  );
+  const people = needle
+    ? everyone.filter((person) => person.name.toLowerCase().includes(needle) || person.email?.toLowerCase().includes(needle))
+    : everyone;
 
   return (
     <View style={styles.container}>
@@ -79,10 +93,53 @@ export default function DMsTab({ slug }: { slug: string }) {
         }
       >
         {/* Search Bar */}
-        <Pressable style={styles.searchBar}>
+        <View style={styles.searchBar}>
           <Ionicons name="search" size={17} color={colors.muted} style={styles.searchIcon} />
-          <Text style={styles.searchPlaceholder}>Search DMs</Text>
-        </Pressable>
+          <TextInput
+            accessibilityLabel="Search DMs"
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChangeText={setTerm}
+            placeholder="Search DMs"
+            placeholderTextColor={colors.muted}
+            style={styles.searchInput}
+            value={term}
+          />
+          {term.length > 0 && (
+            <Pressable accessibilityLabel="Clear search" onPress={() => setTerm('')}>
+              <Ionicons name="close-circle" size={17} color={colors.muted} />
+            </Pressable>
+          )}
+        </View>
+
+        {term.trim() !== '' && people.length === 0 && groups.length === 0 && (
+          <Text style={styles.noMatch}>No one matches “{term.trim()}”.</Text>
+        )}
+
+        {/* Group messages */}
+        {groups.map((group) => {
+          const title = groupDmName(group, data?.members ?? []);
+
+          return (
+            <Pressable
+              key={group.id}
+              style={styles.dmRow}
+              onPress={() => navigation.navigate('Chat', { slug, channelId: group.id, title, channelType: 'dm' })}
+            >
+              <View style={[styles.groupAvatar, { backgroundColor: colors.inputBg }]}>
+                <Ionicons name="people" size={22} color={colors.textSecondary} />
+              </View>
+              <View style={styles.dmInfo}>
+                <Text style={[styles.dmName, !!group.unread && styles.unread]} numberOfLines={1}>{title}</Text>
+              </View>
+              {!!group.unread && (
+                <View style={styles.badge}>
+                  <Text style={styles.badgeText}>{group.unread}</Text>
+                </View>
+              )}
+            </Pressable>
+          );
+        })}
 
         {/* DM List */}
         {people.map((person) => {
@@ -100,7 +157,7 @@ export default function DMsTab({ slug }: { slug: string }) {
               </View>
               <View style={styles.dmInfo}>
                 <Text style={[styles.dmName, !!dm?.unread && styles.unread]}>
-                  {person.name}{isSelf ? ' (you)' : ''}
+                  {personName(person)}{isSelf ? ' (you)' : ''}
                 </Text>
                 {person.status_text && (
                   <Text style={styles.dmStatus} numberOfLines={1}>
@@ -154,9 +211,24 @@ const createStyles = (colors: ThemeColors) =>
     },
     searchIcon: {
     },
-    searchPlaceholder: {
-      color: colors.muted,
+    searchInput: {
+      flex: 1,
+      color: colors.text,
       fontSize: 16,
+      paddingVertical: 0,
+    },
+    groupAvatar: {
+      width: 44,
+      height: 44,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    noMatch: {
+      color: colors.muted,
+      fontSize: 15,
+      marginHorizontal: 16,
+      marginTop: 8,
     },
     dmRow: {
       flexDirection: 'row',

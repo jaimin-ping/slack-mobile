@@ -3,6 +3,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { useEffect, useMemo } from 'react';
 import { StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { saveLastWorkspace } from '../api';
 import { RootStack } from '../navigation';
 import { useTheme } from '../ui';
@@ -43,6 +44,12 @@ export default function MainTabs({ route }: NativeStackScreenProps<RootStack, 'H
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
+  // The tab bar keeps its old size on gesture phones, and grows to clear the system buttons on three-button ones.
+  const inset = useSafeAreaInsets().bottom;
+  const bottomPad = Math.max(inset, 20);
+  // A little more room above the system buttons, so the icon and its label are not cut off by them.
+  const extra = inset > 20 ? 8 : 0;
+
   // Save last workspace when entering
   useEffect(() => {
     saveLastWorkspace(slug);
@@ -52,7 +59,7 @@ export default function MainTabs({ route }: NativeStackScreenProps<RootStack, 'H
     <Tab.Navigator
       screenOptions={({ route }) => ({
         headerShown: false,
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: [styles.tabBar, { height: 52 + extra + bottomPad, paddingBottom: bottomPad }],
         tabBarActiveTintColor: colors.text,
         tabBarInactiveTintColor: colors.muted,
         tabBarLabelStyle: styles.tabLabel,

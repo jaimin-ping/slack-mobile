@@ -1,15 +1,15 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { launchImageLibrary } from 'react-native-image-picker';
-import Ionicons from '../Ionicons';
+import Ionicons, { IoniconsIconName } from '../Ionicons';
+import { openAttachment } from '../files';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { api, Channel, fileSource, getSession, Message, User } from '../api';
+import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { api, Channel, groupDmName, Message, User } from '../api';
 import { RootStack } from '../navigation';
-import { Avatar, RichText, time, useTheme } from '../ui';
+import { RichText, time, useKeyboardHeight, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
-import { getExtras } from '../workspaceData';
 
 const errorText = (e: unknown) => (e as Error).message;
+
 
 function Button({ label, onPress, danger }: { label: string; onPress: () => void; danger?: boolean }) {
   const { colors } = useTheme();
@@ -197,17 +197,47 @@ interface ScheduledItem {
   failed: boolean;
 }
 
+const nextMondayAtNine = () => {
+  const at = new Date();
+  at.setDate(at.getDate() + (((8 - at.getDay()) % 7) || 7));
+  at.setHours(9, 0, 0, 0);
+
+  return at;
+};
+
+const tomorrowAtNine = () => {
+  const at = new Date();
+  at.setDate(at.getDate() + 1);
+  at.setHours(9, 0, 0, 0);
+
+  return at;
+};
+
+const RESCHEDULE: [string, () => Date][] = [
+  ['In 1 hour', () => new Date(Date.now() + 3600000)],
+  ['In 3 hours', () => new Date(Date.now() + 10800000)],
+  ['Tomorrow at 9:00 AM', tomorrowAtNine],
+  ['Next Monday at 9:00 AM', nextMondayAtNine],
+];
+
 export function ScheduledScreen({ route }: NativeStackScreenProps<RootStack, 'Scheduled'>) {
   const { colors } = useTheme();
+  const keyboardHeight = useKeyboardHeight();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
   const [items, setItems] = useState<ScheduledItem[] | null>(null);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [editing, setEditing] = useState<ScheduledItem | null>(null);
+  const [draft, setDraft] = useState('');
+  const [sendAt, setSendAt] = useState<Date | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = () => {
     api<ScheduledItem[]>(`/w/${slug}/scheduled`).then(setItems).catch(() => setItems([]));
     api<ReminderItem[]>(`/w/${slug}/reminders`).then(setReminders).catch(() => setReminders([]));
-  }, [slug]);
+  };
+
+  useEffect(load, [slug]);
 
   const cancelReminder = async (id: number) => {
     await api(`/w/${slug}/reminders/${id}`, 'DELETE');
@@ -215,45 +245,124 @@ export function ScheduledScreen({ route }: NativeStackScreenProps<RootStack, 'Sc
   };
 
   const cancel = async (id: number) => {
-    await api(`/w/${slug}/scheduled/${id}`, 'DELETE');
-    setItems((current) => (current ?? []).filter((item) => item.id !== id));
+    try {
+      await api(`/w/${slug}/scheduled/${id}`, 'DELETE');
+      setItems((current) => (current ?? []).filter((item) => item.id !== id));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const sendNow = async (item: ScheduledItem) => {
+    try {
+      await api(`/w/${slug}/scheduled/${item.id}/send`, 'POST');
+      setItems((current) => (current ?? []).filter((other) => other.id !== item.id));
+    } catch (e) {
+      // 409: the scheduler already sent it.
+      setError(errorText(e));
+      load();
+    }
+  };
+
+  const openEditor = (item: ScheduledItem) => {
+    setEditing(item);
+    setDraft(item.body);
+    setSendAt(null);
+  };
+
+  const saveEdit = async () => {
+    if (!editing) return;
+
+    const text = draft.trim();
+
+    if (!text) {
+      setError('A scheduled message cannot be empty.');
+      return;
+    }
+
+    try {
+      await api(`/w/${slug}/scheduled/${editing.id}`, 'PATCH', {
+        ...(text !== editing.body ? { body: text } : {}),
+        ...(sendAt ? { send_at: sendAt.toISOString() } : {}),
+      });
+      setEditing(null);
+      setError(null);
+      load();
+    } catch (e) {
+      setError(errorText(e));
+    }
   };
 
   return (
-    <FlatList
-      data={items ?? []}
-      keyExtractor={(item) => String(item.id)}
-      ListEmptyComponent={items ? <Text style={styles.empty}>Messages you schedule show up here.</Text> : undefined}
-      ListFooterComponent={
-        <>
-          {reminders.length > 0 && <Text style={styles.section}>Reminders</Text>}
-          {reminders.map((reminder) => (
-            <View key={reminder.id} style={styles.rowLine}>
-              <View style={styles.grow}>
-                <Text style={styles.label}>{new Date(reminder.remind_at).toLocaleString()}</Text>
-                <Text numberOfLines={2} style={styles.body}>{reminder.text}</Text>
+    <>
+      <FlatList
+        data={items ?? []}
+        keyExtractor={(item) => String(item.id)}
+        ListEmptyComponent={items ? <Text style={styles.empty}>Messages you schedule show up here.</Text> : undefined}
+        ListHeaderComponent={error ? <Text style={styles.error}>{error}</Text> : undefined}
+        ListFooterComponent={
+          <>
+            {reminders.length > 0 && <Text style={styles.section}>Reminders</Text>}
+            {reminders.map((reminder) => (
+              <View key={reminder.id} style={styles.rowLine}>
+                <View style={styles.grow}>
+                  <Text style={styles.label}>{new Date(reminder.remind_at).toLocaleString()}</Text>
+                  <Text numberOfLines={2} style={styles.body}>{reminder.text}</Text>
+                </View>
+                <Button label="Cancel" onPress={() => cancelReminder(reminder.id)} />
               </View>
-              <Button label="Cancel" onPress={() => cancelReminder(reminder.id)} />
-            </View>
-          ))}
-        </>
-      }
-      renderItem={({ item }) => (
-        <View style={styles.rowLine}>
-          <View style={styles.grow}>
+            ))}
+          </>
+        }
+        renderItem={({ item }) => (
+          <View style={styles.row}>
             <Text style={styles.label}>
               {item.channel_label} · {item.failed ? 'Could not be sent' : new Date(item.send_at).toLocaleString()}
             </Text>
-            <Text numberOfLines={2} style={styles.body}>{item.body}</Text>
+            <Text numberOfLines={3} style={styles.body}>{item.body}</Text>
+            <View style={styles.wrapRow}>
+              <Button label="Edit" onPress={() => openEditor(item)} />
+              <Button label="Send now" onPress={() => sendNow(item)} />
+              <Button danger label="Delete" onPress={() => cancel(item.id)} />
+            </View>
           </View>
-          <Button label="Cancel" onPress={() => cancel(item.id)} />
+        )}
+        style={styles.screen}
+      />
+
+      <Modal animationType="fade" onRequestClose={() => setEditing(null)} transparent visible={editing !== null}>
+        <View style={[styles.modalBackdrop, { paddingBottom: Math.max(24, keyboardHeight) }]}>
+          <View style={styles.modalSheet}>
+            <Text style={styles.title}>Edit scheduled message</Text>
+            <TextInput
+              accessibilityLabel="Message"
+              autoFocus
+              maxLength={4000}
+              multiline
+              onChangeText={setDraft}
+              style={[styles.input, styles.canvas]}
+              value={draft}
+            />
+            <Text style={styles.label}>
+              Send at: {(sendAt ?? (editing ? new Date(editing.send_at) : new Date())).toLocaleString()}
+            </Text>
+            <View style={styles.wrapRow}>
+              {RESCHEDULE.map(([label, at]) => (
+                <Pressable key={label} accessibilityRole="button" onPress={() => setSendAt(at())} style={styles.chipButton}>
+                  <Text style={styles.chipButtonText}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.wrapRow}>
+              <Button label="Save" onPress={saveEdit} />
+              <Button danger label="Cancel" onPress={() => setEditing(null)} />
+            </View>
+          </View>
         </View>
-      )}
-      style={styles.screen}
-    />
+      </Modal>
+    </>
   );
 }
-
 export function ThreadsScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'Threads'>) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -295,192 +404,98 @@ interface FileItem {
   url: string;
   sender: string;
   channel_label: string;
+  kind?: 'image' | 'pdf' | 'video' | 'audio' | 'file';
+  mime?: string;
+  size?: number;
+  is_image?: boolean;
 }
+
+const FILE_KIND_ICONS: Record<string, IoniconsIconName> = {
+  image: 'image-outline',
+  video: 'videocam-outline',
+  audio: 'musical-notes-outline',
+  pdf: 'document-text-outline',
+  file: 'document-outline',
+};
+
+const fileSize = (bytes?: number) => {
+  if (!bytes) return '';
+
+  return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+};
 
 export function FilesScreen({ route }: NativeStackScreenProps<RootStack, 'Files'>) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
   const [items, setItems] = useState<FileItem[] | null>(null);
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api<FileItem[]>(`/w/${slug}/files`).then(setItems).catch(() => setItems([]));
-  }, [slug]);
+    // Searching by name is done by the server (the same list the web Files page uses).
+    const handle = setTimeout(() => {
+      const term = search.trim();
 
-  return (
-    <FlatList
-      data={items ?? []}
-      keyExtractor={(item) => String(item.id)}
-      ListEmptyComponent={items ? <Text style={styles.empty}>Files shared in your channels show up here.</Text> : undefined}
-      renderItem={({ item }) => (
-        <Pressable accessibilityRole="link" onPress={() => Linking.openURL(fileSource(item.url).uri)} style={styles.row}>
-          <View style={styles.fileRow}>
-            <Ionicons name="document-outline" size={17} color={colors.textSecondary} />
-            <Text style={styles.title}>{item.name}</Text>
-          </View>
-          <Text style={styles.label}>{item.sender} · {item.channel_label}</Text>
-        </Pressable>
-      )}
-      style={styles.screen}
-    />
-  );
-}
+      api<FileItem[]>(`/w/${slug}/files?limit=100${term ? `&q=${encodeURIComponent(term)}` : ''}`)
+        .then(setItems)
+        .catch(() => setItems([]));
+    }, term400(search));
 
-const PAUSES: [number, string][] = [[30, '30 min'], [60, '1 hour'], [480, '8 hours'], [0, 'Resume']];
+    return () => clearTimeout(handle);
+  }, [slug, search]);
 
-export function ProfileScreen({ onSignOut }: { onSignOut: () => void }) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  const session = getSession();
-  const [emoji, setEmoji] = useState('');
-  const [text, setText] = useState('');
-  const [note, setNote] = useState<string | null>(null);
-  const [me, setMe] = useState<User | null>(session?.user ?? null);
-
-  const run = async (work: () => Promise<unknown>, done: string) => {
-    try {
-      await work();
-      setNote(done);
-    } catch (e) {
-      setNote(errorText(e));
-    }
-  };
-
-  const changePhoto = async () => {
-    const result = await launchImageLibrary({ mediaType: 'photo', quality: 0.8, selectionLimit: 1 });
-    const asset = result.assets?.[0];
-
-    if (result.didCancel || !asset?.uri) return;
-
-    const form = new FormData();
-    form.append('photo', { uri: asset.uri, name: asset.fileName ?? 'photo.jpg', type: asset.type ?? 'image/jpeg' } as unknown as Blob);
-
-    await run(async () => {
-      await api('/me/avatar', 'POST', form);
-      setMe(await api<User>('/me'));
-    }, 'Photo updated.');
+  // The file needs the sign-in token, which a browser cannot send, so it is downloaded here and opened
+  // in whatever app on the phone shows that kind of file.
+  const open = (item: FileItem) => {
+    setError(null);
+    openAttachment({ url: item.url, name: item.name, kind: item.kind, mime: item.mime }).catch((e) =>
+      setError((e as Error).message || 'Could not open the file.'),
+    );
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.padded} keyboardShouldPersistTaps="handled" style={styles.screen}>
-      {me && (
-        <View style={styles.profileHead}>
-          <Avatar user={me} size={64} />
-          <View style={styles.grow}>
-            <Text style={styles.title}>{me.name}</Text>
-            <Text style={styles.label}>{me.email}</Text>
-          </View>
-        </View>
-      )}
-      <Button label="Change photo" onPress={changePhoto} />
-
-      <Text style={styles.section}>Status</Text>
-      <View style={styles.statusRow}>
-        <TextInput accessibilityLabel="Status emoji" maxLength={4} onChangeText={setEmoji} placeholder="🌴" style={[styles.input, styles.emojiInput]} value={emoji} />
-        <TextInput accessibilityLabel="Status text" maxLength={100} onChangeText={setText} placeholder="What's your status?" style={[styles.input, styles.grow]} value={text} />
-      </View>
-      <Button
-        label="Save status"
-        onPress={() => run(() => api('/me/status', 'PATCH', { status_emoji: emoji || null, status_text: text || null }), 'Status saved.')}
+    <View style={styles.screen}>
+      <TextInput
+        accessibilityLabel="Search files"
+        autoCapitalize="none"
+        autoCorrect={false}
+        onChangeText={setSearch}
+        placeholder="Search files by name"
+        placeholderTextColor={colors.muted}
+        style={[styles.input, { margin: 12 }]}
+        value={search}
       />
-
-      <Text style={styles.section}>Pause notifications</Text>
-      <View style={styles.wrapRow}>
-        {PAUSES.map(([minutes, label]) => (
-          <Button
-            key={minutes}
-            label={label}
-            onPress={() => run(() => api('/me/pause', 'POST', { minutes }), minutes ? `Paused for ${label}.` : 'Notifications resumed.')}
-          />
-        ))}
-      </View>
-
-      <Text style={styles.section}>Availability</Text>
-      <Button label="Switch active / away" onPress={() => run(() => api('/me/away', 'POST'), 'Availability changed.')} />
-
-      {note && <Text style={styles.note}>{note}</Text>}
-
-      <View style={styles.signOut}>
-        <Button danger label="Sign out" onPress={onSignOut} />
-      </View>
-    </ScrollView>
+      {!!error && <Text style={[styles.error, { marginHorizontal: 12 }]}>{error}</Text>}
+      <FlatList
+        data={items ?? []}
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(item) => String(item.id)}
+        ListEmptyComponent={
+          items ? (
+            <Text style={styles.empty}>{search.trim() ? 'No files match.' : 'Files shared in your channels show up here.'}</Text>
+          ) : undefined
+        }
+        renderItem={({ item }) => (
+          <Pressable accessibilityHint="Opens the file" accessibilityRole="button" onPress={() => open(item)} style={styles.row}>
+            <View style={styles.fileRow}>
+              <Ionicons name={FILE_KIND_ICONS[item.kind ?? 'file'] ?? 'document-outline'} size={19} color={colors.textSecondary} />
+              <Text style={styles.title}>{item.name}</Text>
+            </View>
+            <Text style={styles.label}>
+              {item.sender} · {item.channel_label}
+              {item.size ? ` · ${fileSize(item.size)}` : ''}
+            </Text>
+          </Pressable>
+        )}
+        style={styles.screen}
+      />
+    </View>
   );
 }
 
-export function ChannelInfoScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'ChannelInfo'>) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  const { slug, channelId, title } = route.params;
-  const base = `/w/${slug}/c/${channelId}`;
-  const [pins, setPins] = useState<Message[]>([]);
-  const [note, setNote] = useState<string | null>(null);
-  const [sectionName, setSectionName] = useState('');
-
-  const moveTo = async (sectionId: number | null) => {
-    await api(`${base}/section`, 'POST', { section_id: sectionId });
-    setNote('Moved. It shows on the home screen.');
-  };
-
-  const addSection = async () => {
-    if (!sectionName.trim()) return;
-
-    const { id } = await api<{ id: number }>(`/w/${slug}/sections`, 'POST', { name: sectionName.trim() });
-    setSectionName('');
-    await moveTo(id);
-  };
-
-  useEffect(() => {
-    api<Message[]>(`${base}/pins`).then(setPins).catch(() => {});
-  }, [base]);
-
-  const leave = async () => {
-    try {
-      await api(`${base}/leave`, 'POST');
-      navigation.navigate('Home', { slug });
-    } catch (e) {
-      setNote(errorText(e));
-    }
-  };
-
-  const mute = async () => {
-    await api(`${base}/mute`, 'POST');
-    setNote('Mute setting changed.');
-  };
-
-  return (
-    <ScrollView contentContainerStyle={styles.padded} keyboardShouldPersistTaps="handled" style={styles.screen}>
-      <Button label="Open canvas" onPress={() => navigation.navigate('Canvas', { slug, channelId, title })} />
-      <Button label="Mute or unmute" onPress={mute} />
-      {title.startsWith('#') && (
-        <>
-          <Text style={styles.section}>Sidebar section</Text>
-          <View style={styles.wrapRow}>
-            <Button label="Channels" onPress={() => moveTo(null)} />
-            {getExtras().sections.map((section) => (
-              <Button key={section.id} label={section.name} onPress={() => moveTo(section.id)} />
-            ))}
-          </View>
-          <View style={styles.statusRow}>
-            <TextInput accessibilityLabel="New section name" maxLength={40} onChangeText={setSectionName} placeholder="New section" style={[styles.input, styles.grow]} value={sectionName} />
-            <Button label="Add" onPress={addSection} />
-          </View>
-        </>
-      )}
-      {title.startsWith('#') && <Button danger label="Leave channel" onPress={leave} />}
-      {note && <Text style={styles.note}>{note}</Text>}
-
-      <Text style={styles.section}>Pinned messages</Text>
-      {pins.length === 0 && <Text style={styles.label}>Nothing is pinned yet.</Text>}
-      {pins.map((pin) => (
-        <View key={pin.id} style={styles.pin}>
-          <Text style={styles.title}>{pin.user.name}</Text>
-          <RichText text={pin.body || pin.cards[0]?.title || ''} />
-        </View>
-      ))}
-    </ScrollView>
-  );
-}
-
+/** Wait a moment after typing before asking the server; the first load is immediate. */
+const term400 = (search: string) => (search ? 400 : 0);
 interface CanvasData {
   body: string;
   version: number;
@@ -548,8 +563,12 @@ export function ForwardScreen({ navigation, route }: NativeStackScreenProps<Root
       .catch((e) => setError(errorText(e)));
   }, [slug]);
 
-  const label = (channel: Channel) =>
-    channel.type === 'dm' ? (members.find((m) => m.id === channel.dm_user_id)?.name ?? 'Direct message') : `#${channel.name}`;
+  const label = (channel: Channel) => {
+    if (channel.type !== 'dm') return `#${channel.name}`;
+    if (channel.dm_user_id === null && channel.dm_user_ids?.length) return groupDmName(channel, members);
+
+    return members.find((m) => m.id === channel.dm_user_id)?.name ?? 'Direct message';
+  };
 
   const forward = async (target: Channel) => {
     try {
@@ -573,6 +592,98 @@ export function ForwardScreen({ navigation, route }: NativeStackScreenProps<Root
         )}
       />
     </View>
+  );
+}
+
+interface TodoItem {
+  id: number;
+  title: string;
+  status: 'pending' | 'completed';
+  due_date: string | null;
+  linked_item?: { name?: string; body?: string } | null;
+}
+
+export function TodosScreen() {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const [items, setItems] = useState<TodoItem[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const load = async () => {
+    try {
+      const result = await api<{ data: TodoItem[] }>('/todos?per_page=100');
+      setItems(result.data ?? []);
+      setError(null);
+    } catch (e) {
+      setItems((current) => current ?? []);
+      setError(errorText(e));
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const toggle = async (item: TodoItem) => {
+    const status = item.status === 'completed' ? 'pending' : 'completed';
+    setItems((current) => (current ?? []).map((todo) => (todo.id === item.id ? { ...todo, status } : todo)));
+    try {
+      await api(`/todos/${item.id}`, 'PATCH', { status });
+    } catch (e) {
+      setItems((current) => (current ?? []).map((todo) => (todo.id === item.id ? item : todo)));
+      setError(errorText(e));
+    }
+  };
+
+  const remove = async (item: TodoItem) => {
+    try {
+      await api(`/todos/${item.id}`, 'DELETE');
+      setItems((current) => (current ?? []).filter((todo) => todo.id !== item.id));
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  return (
+    <FlatList
+      data={items ?? []}
+      keyExtractor={(item) => String(item.id)}
+      ListHeaderComponent={error ? <Text style={styles.error}>{error}</Text> : undefined}
+      ListEmptyComponent={items ? <Text style={styles.empty}>Your to-dos show up here. Add one from the + button on Home.</Text> : undefined}
+      onRefresh={async () => {
+        setRefreshing(true);
+        await load();
+        setRefreshing(false);
+      }}
+      refreshing={refreshing}
+      renderItem={({ item }) => {
+        const done = item.status === 'completed';
+
+        return (
+          <View style={styles.rowLine}>
+            <Pressable accessibilityLabel={done ? 'Mark as not done' : 'Mark as done'} accessibilityRole="checkbox" onPress={() => toggle(item)}>
+              <Ionicons
+                name={done ? 'checkmark-circle' : 'ellipse-outline'}
+                size={24}
+                color={done ? colors.online : colors.textSecondary}
+              />
+            </Pressable>
+            <View style={styles.grow}>
+              <Text style={[styles.title, done && { color: colors.muted, textDecorationLine: 'line-through' }]}>{item.title}</Text>
+              {!!(item.linked_item?.name || item.linked_item?.body) && (
+                <Text numberOfLines={1} style={styles.label}>{item.linked_item.name ?? item.linked_item.body}</Text>
+              )}
+              {!!item.due_date && <Text style={styles.label}>Due {new Date(item.due_date).toLocaleDateString()}</Text>}
+            </View>
+            <Pressable accessibilityLabel="Delete to-do" onPress={() => remove(item)}>
+              <Ionicons name="trash-outline" size={20} color={colors.danger} />
+            </Pressable>
+          </View>
+        );
+      }}
+      style={styles.screen}
+    />
   );
 }
 
@@ -603,7 +714,7 @@ const createStyles = (colors: ThemeColors) =>
       fontSize: 16,
       padding: 10,
     },
-    button: { alignItems: 'center', backgroundColor: colors.brand, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10 },
+    button: { alignItems: 'center', backgroundColor: colors.action, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 10 },
     dangerButton: { backgroundColor: colors.danger },
     buttonText: { color: '#ffffff', fontWeight: '700' },
     switchRow: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
@@ -618,4 +729,8 @@ const createStyles = (colors: ThemeColors) =>
     signOut: { marginTop: 24 },
     pin: { borderLeftColor: colors.accent, borderLeftWidth: 3, paddingLeft: 10 },
     canvas: { minHeight: 240, textAlignVertical: 'top' },
+    modalBackdrop: { backgroundColor: 'rgba(0,0,0,0.6)', flex: 1, justifyContent: 'center', padding: 20 },
+    modalSheet: { backgroundColor: colors.cardBg, borderRadius: 14, gap: 10, padding: 16 },
+    chipButton: { backgroundColor: colors.inputBg, borderColor: colors.line, borderRadius: 16, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8 },
+    chipButtonText: { color: colors.text, fontSize: 13, fontWeight: '600' },
   });

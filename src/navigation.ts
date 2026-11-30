@@ -20,12 +20,22 @@ export type RootStack = {
   Scheduled: { slug: string };
   Threads: { slug: string };
   Files: { slug: string };
+  Todos: undefined;
+  Invites: { slug: string };
+  WorkspaceSettings: { slug: string };
+  SearchResults: { slug: string; q: string };
+  Unreads: { slug: string };
+  UserProfile: { slug: string; userId: number };
+  EditProfile: undefined;
   Profile: undefined;
   Preferences: undefined;
   ColorMode: undefined;
   Notifications: undefined;
   ChannelInfo: { slug: string; channelId: number; title: string };
-  Huddle: { slug: string; channelId: number; title: string };
+  ChannelFiles: { slug: string; channelId: number; title: string };
+  Pins: { slug: string; channelId: number; title: string };
+  /** `mic` and `camera` are the choices made on the incoming-huddle sheet (microphone on and camera off when left out). */
+  Huddle: { slug: string; channelId: number; title: string; mic?: boolean; camera?: boolean };
   Canvas: { slug: string; channelId: number; title: string };
   Forward: { slug: string; channelId: number; messageId: number };
   ImageViewer: {

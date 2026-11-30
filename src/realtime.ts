@@ -1,5 +1,6 @@
 import { api, getSession } from './api';
 import Pusher from './pusherClient';
+import { onStreamsChanged, streamFor } from './workspaceData';
 
 interface RealtimeConfig {
   key: string;
@@ -14,7 +15,10 @@ export async function connect(): Promise<Pusher | null> {
   if (client || !session) return client;
 
   const config = await api<RealtimeConfig>('/config');
-  const host = new URL(session.server).hostname;
+  // React Native's URL class does not implement `hostname` (it throws), so take the host out of the address by hand.
+  const host = /^https?:\/\/([^/:?#]+)/i.exec(session.server)?.[1];
+
+  if (!host) throw new Error(`Cannot read the host from ${session.server}`);
 
   client = new Pusher(config.key, {
     wsHost: host,
@@ -51,12 +55,58 @@ export function disconnect() {
   client = null;
 }
 
+/** How many listeners each channel has, so a channel is left only when the last one stops. */
+const listeners = new Map<string, number>();
+
 /** Listens to one event on a channel and returns a function that stops listening. */
 export function listen<T>(channelName: string, event: string, handler: (data: T) => void): () => void {
   if (!client) return () => {};
 
   const channel = client.channel(channelName) ?? client.subscribe(channelName);
   channel.bind(event, handler);
+  listeners.set(channelName, (listeners.get(channelName) ?? 0) + 1);
 
-  return () => channel.unbind(event, handler);
+  return () => {
+    channel.unbind(event, handler);
+
+    const left = (listeners.get(channelName) ?? 1) - 1;
+
+    if (left <= 0) {
+      listeners.delete(channelName);
+      client?.unsubscribe(channelName);
+    } else {
+      listeners.set(channelName, left);
+    }
+  };
+}
+
+/**
+ * Listens to a conversation by its current stream name ("private-" + stream). When the server moves the
+ * conversation to a new name (someone was removed), it leaves the old name and joins the new one.
+ */
+export function listenStream<T>(channelId: number, event: string, handler: (data: T) => void): () => void {
+  let stop = () => {};
+
+  const attach = () => {
+    stop();
+    stop = listen<T>(`private-${streamFor(channelId)}`, event, handler);
+  };
+
+  attach();
+
+  const unwatch = onStreamsChanged((changed) => {
+    if (changed.includes(channelId)) attach();
+  });
+
+  return () => {
+    unwatch();
+    stop();
+  };
+}
+
+/** Listens to one event on the signed-in person's own channel (sidebar changes, huddle invites, ...). */
+export function listenUser<T>(event: string, handler: (data: T) => void): () => void {
+  const me = getSession()?.user.id;
+
+  return me ? listen<T>(`private-App.Models.User.${me}`, event, handler) : () => {};
 }

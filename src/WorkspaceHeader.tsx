@@ -2,6 +2,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { ReactNode, useCallback } from 'react';
 import { StatusBar, StyleProp, ViewStyle } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
+import UpdateBanner from './UpdateBanner';
 import { useTheme } from './ui';
 
 /**
@@ -37,6 +38,7 @@ export default function WorkspaceHeader({
       style={style}
     >
       {children}
+      <UpdateBanner />
     </LinearGradient>
   );
 }

@@ -17,6 +17,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -38,6 +39,9 @@ export default function ImageViewerScreen({
 
   const [showMenu, setShowMenu] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [name, setName] = useState(fileName);
+  const [renaming, setRenaming] = useState(false);
+  const [draftName, setDraftName] = useState(fileName);
 
   const imageUri = fileSource(fileUrl).uri;
 
@@ -97,7 +101,7 @@ export default function ImageViewerScreen({
       const uri = await downloadToCache();
       await CameraRoll.saveAsset(uri, { type: 'photo' });
       Alert.alert('Downloaded', 'Image saved to gallery');
-    } catch (e) {
+    } catch {
       Alert.alert('Error', 'Could not download the file');
     } finally {
       setDownloading(false);
@@ -106,24 +110,46 @@ export default function ImageViewerScreen({
 
   const handleAddToTodos = async () => {
     setShowMenu(false);
-    // TODO: Implement add to todos API
-    Alert.alert('Added', 'Added to your to-dos');
+    try {
+      await api('/todos', 'POST', { title: `Follow up: ${name}`, linked_type: 'attachment', linked_id: fileId });
+      Alert.alert('Added', 'Added to your to-dos');
+    } catch (e) {
+      Alert.alert('Error', (e as Error).message || 'Could not add the to-do');
+    }
   };
 
   const handleSaveForLater = async () => {
     setShowMenu(false);
     try {
-      await api(`/w/${slug}/files/${fileId}/save`, 'POST');
+      await api('/saved-items', 'POST', { saveable_type: 'attachment', saveable_id: fileId });
       Alert.alert('Saved', 'File saved for later');
     } catch (e) {
-      Alert.alert('Error', 'Could not save the file');
+      Alert.alert('Error', (e as Error).message || 'Could not save the file');
     }
   };
 
   const handleEditDetails = () => {
     setShowMenu(false);
-    // TODO: Navigate to edit details screen
-    Alert.alert('Edit Details', 'Coming soon');
+    setDraftName(name);
+    setRenaming(true);
+  };
+
+  const saveName = async () => {
+    const next = draftName.trim();
+
+    if (!next || next === name) {
+      setRenaming(false);
+      return;
+    }
+
+    try {
+      // Only the person who posted the file may rename it; the server says no to anyone else.
+      await api(`/attachments/${fileId}`, 'PATCH', { name: next });
+      setName(next);
+      setRenaming(false);
+    } catch (e) {
+      Alert.alert('Error', (e as Error).message || 'Could not rename the file');
+    }
   };
 
   const handleDeleteFile = () => {
@@ -138,10 +164,10 @@ export default function ImageViewerScreen({
           style: 'destructive',
           onPress: async () => {
             try {
-              await api(`/w/${slug}/files/${fileId}`, 'DELETE');
+              await api(`/attachments/${fileId}`, 'DELETE');
               navigation.goBack();
             } catch (e) {
-              Alert.alert('Error', 'Could not delete the file');
+              Alert.alert('Error', (e as Error).message || 'Could not delete the file');
             }
           },
         },
@@ -169,7 +195,7 @@ export default function ImageViewerScreen({
             <Text style={styles.userName}>{userName}</Text>
             <Text style={styles.timestamp}>{timestamp}</Text>
           </View>
-          <Text style={styles.fileName} numberOfLines={1}>{fileName}</Text>
+          <Text style={styles.fileName} numberOfLines={1}>{name}</Text>
         </View>
 
         <View style={styles.headerRight} />
@@ -221,7 +247,7 @@ export default function ImageViewerScreen({
           <View style={[styles.menuSheet, { paddingBottom: insets.bottom + 20 }]}>
             <View style={styles.menuHandle} />
 
-            <Text style={styles.menuFileName} numberOfLines={1}>{fileName}</Text>
+            <Text style={styles.menuFileName} numberOfLines={1}>{name}</Text>
 
             <ScrollView style={styles.menuScroll}>
               <Pressable style={styles.menuItem} onPress={handleShareInSlack}>
@@ -275,6 +301,35 @@ export default function ImageViewerScreen({
             </ScrollView>
           </View>
         </Pressable>
+      </Modal>
+
+      {/* Edit details: rename the file */}
+      <Modal visible={renaming} transparent animationType="fade" onRequestClose={() => setRenaming(false)}>
+        <View style={styles.renameBackdrop}>
+          <View style={styles.renameBox}>
+            <Text style={styles.renameTitle}>Edit file name</Text>
+            <TextInput
+              accessibilityLabel="File name"
+              autoFocus
+              maxLength={255}
+              onChangeText={setDraftName}
+              onSubmitEditing={saveName}
+              placeholderTextColor={colors.muted}
+              returnKeyType="done"
+              selectTextOnFocus
+              style={styles.renameInput}
+              value={draftName}
+            />
+            <View style={styles.renameActions}>
+              <Pressable onPress={() => setRenaming(false)} style={styles.renameButton}>
+                <Text style={styles.renameButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={saveName} style={styles.renameButton}>
+                <Text style={[styles.renameButtonText, { color: colors.primary }]}>Save</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
       </Modal>
     </View>
   );
@@ -407,5 +462,45 @@ const createStyles = (colors: ThemeColors) =>
       height: 1,
       backgroundColor: colors.line,
       marginVertical: 8,
+    },
+    renameBackdrop: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: 24,
+      backgroundColor: 'rgba(0,0,0,0.6)',
+    },
+    renameBox: {
+      backgroundColor: colors.cardBg,
+      borderRadius: 14,
+      padding: 18,
+    },
+    renameTitle: {
+      color: colors.text,
+      fontSize: 17,
+      fontWeight: '700',
+      marginBottom: 12,
+    },
+    renameInput: {
+      color: colors.text,
+      fontSize: 16,
+      backgroundColor: colors.inputBg,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    renameActions: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      gap: 8,
+      marginTop: 14,
+    },
+    renameButton: {
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+    },
+    renameButtonText: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '600',
     },
   });

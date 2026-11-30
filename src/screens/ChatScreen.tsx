@@ -2,32 +2,51 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { errorCodes, isErrorWithCode, pick as pickDocument } from '@react-native-documents/picker';
 import Clipboard from '@react-native-clipboard/clipboard';
-import { launchImageLibrary } from 'react-native-image-picker';
+import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
+import { cancelClip, startClip, stopClip } from '../audioClips';
+import { stopClipPlayback } from '../audioPlayback';
+import { AudioClipChip, AudioMessageCard, RecordingPill, VideoClipTile, VideoMessageCard } from '../ClipViews';
 import Ionicons, { IoniconsIconName } from '../Ionicons';
+import { useDisplay, withTone } from '../displaySettings';
+import { openAttachment } from '../files';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Image,
   ImageStyle,
+  Keyboard,
   KeyboardAvoidingView,
-  Linking,
   Modal,
+  PermissionsAndroid,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { api, Attachment, fileSource, getSession, Message } from '../api';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { setActiveChat } from '../activeChat';
+import BuzzNote from '../BuzzNote';
+import BuzzSend from '../BuzzSend';
+import { api, Attachment, fileSource, getSession, Message, personName } from '../api';
 import { RootStack } from '../navigation';
-import { listen } from '../realtime';
+import { listenStream } from '../realtime';
 import EmojiPicker from '../EmojiPicker';
-import { AuthImage, Avatar, RichText, time, useTheme } from '../ui';
+import { AuthImage, Avatar, RichText, time, useKeyboardHeight, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 import { matchCommands } from '../slashCommands';
-import { mentionNames } from '../workspaceData';
+import { searchShortcodes } from '../emojiShortcodes';
+import { deviceTimezone, localTimeFor, timezonesDiffer } from '../timezone';
+import { getChannelMeta, getExtras, getMembers, listChannels, mentionNames } from '../workspaceData';
+
+const personNameById = (id: number) => {
+  const member = getMembers().find((candidate) => candidate.id === id);
+
+  return member ? personName(member) : undefined;
+};
 
 const EMOJIS = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '✅', '🙏', '🔥'];
 const DRAFT_DELAY_MS = 800;
@@ -39,15 +58,98 @@ const tomorrowMorning = () => {
   return at;
 };
 
+/** "today at 8:30 PM", "tomorrow at 9:00 AM", or "Mon, Nov 30 at 9:00 AM". */
+const whenText = (at: Date) => {
+  const days = Math.round((startOfDay(at).getTime() - startOfDay(new Date()).getTime()) / 86400000);
+  const clock = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+  if (days === 0) return `today at ${clock}`;
+  if (days === 1) return `tomorrow at ${clock}`;
+
+  return `${at.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} at ${clock}`;
+};
+
+/** The coming Monday at 9:00 (a week from now when today is Monday). */
+const nextMonday = () => {
+  const at = new Date();
+  at.setDate(at.getDate() + (((8 - at.getDay()) % 7) || 7));
+  at.setHours(9, 0, 0, 0);
+
+  return at;
+};
+
 const SCHEDULES: [string, () => Date][] = [
   ['In 1 hour', () => new Date(Date.now() + 3600000)],
   ['In 3 hours', () => new Date(Date.now() + 10800000)],
-  ['Tomorrow at 9:00', tomorrowMorning],
+  ['Tomorrow at 9:00 AM', tomorrowMorning],
+  ['Next Monday at 9:00 AM', nextMonday],
 ];
+
+const REMINDERS: [string, () => Date][] = [
+  ['In 30 minutes', () => new Date(Date.now() + 1800000)],
+  ['In 1 hour', () => new Date(Date.now() + 3600000)],
+  ['In 3 hours', () => new Date(Date.now() + 10800000)],
+  ['Tomorrow at 9:00 AM', tomorrowMorning],
+  ['Monday at 9:00 AM', nextMonday],
+];
+
+/** Today and the next seven days, for the custom schedule dialog. */
+const upcomingDays = () =>
+  Array.from({ length: 8 }, (_, index) => {
+    const day = new Date();
+    day.setHours(0, 0, 0, 0);
+    day.setDate(day.getDate() + index);
+
+    return day;
+  });
+
+const dayChipLabel = (day: Date, index: number) =>
+  index === 0 ? 'Today' : index === 1 ? 'Tomorrow' : day.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+
+/** Half-hour slots of one day that are still in the future. */
+const slotsFor = (day: Date) => {
+  const slots: Date[] = [];
+
+  for (let minutes = 0; minutes < 24 * 60; minutes += 30) {
+    const slot = new Date(day);
+    slot.setHours(0, minutes, 0, 0);
+
+    if (slot.getTime() > Date.now() + 60000) slots.push(slot);
+  }
+
+  return slots;
+};
 
 
 /** Slack folds a run of messages from one person into a single block. */
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
+
+const HEADINGS: [number, string][] = [
+  [0, 'Paragraph'],
+  [1, 'Big heading'],
+  [2, 'Medium heading'],
+  [3, 'Small heading'],
+];
+
+/** A message that is only a Tenor GIF link (the server accepts media.tenor.com addresses only). */
+const TENOR_GIF = /^\s*https:\/\/media\.tenor\.com\/\S+\.gif\s*$/i;
+
+const FILE_ICONS: Record<string, IoniconsIconName> = {
+  video: 'videocam-outline',
+  audio: 'musical-notes-outline',
+  pdf: 'document-text-outline',
+  file: 'document-outline',
+};
+
+/** "19m", "1h 5m"; under a minute reads as "less than a minute". */
+const durationText = (seconds: number) => {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+
+  if (hours > 0) return `${hours}h ${minutes}m`;
+
+  return minutes > 0 ? `${minutes}m` : 'less than a minute';
+};
 const AVATAR_SIZE = 36;
 const AVATAR_GAP = 10;
 
@@ -69,7 +171,8 @@ interface ChannelInfo {
 }
 
 type Row =
-  | { kind: 'day'; key: string; label: string }
+  | { kind: 'day'; key: string; label: string; at: Date }
+  | { kind: 'replies'; key: string; count: number }
   | { kind: 'message'; key: string; message: Message; grouped: boolean }
   | { kind: 'unread'; key: string }
   | { kind: 'conversation_start'; key: string; channelInfo: ChannelInfo; title: string };
@@ -80,7 +183,8 @@ function buildRows(
   firstUnreadId?: number | null,
   channelInfo?: ChannelInfo | null,
   title?: string,
-  hasMore?: boolean
+  hasMore?: boolean,
+  thread = false,
 ): Row[] {
   const rows: Row[] = [];
   let day = '';
@@ -103,8 +207,9 @@ function buildRows(
     const at = new Date(message.created_at);
     const key = at.toDateString();
 
-    if (key !== day) {
-      rows.push({ kind: 'day', key: `day-${key}`, label: dayLabel(at) });
+    // A thread has no day chips; the divider after its first message says how many replies there are.
+    if (!thread && key !== day) {
+      rows.push({ kind: 'day', key: `day-${key}`, label: dayLabel(at), at });
       day = key;
       previous = null; // a new day always opens a fresh block
     }
@@ -119,6 +224,10 @@ function buildRows(
 
     rows.push({ kind: 'message', key: `message-${message.id}`, message, grouped });
     previous = message;
+
+    if (thread && rows.filter((row) => row.kind === 'message').length === 1 && messages.length > 1) {
+      rows.push({ kind: 'replies', key: 'replies-divider', count: messages.length - 1 });
+    }
   }
 
   return rows;
@@ -128,19 +237,57 @@ interface Upload {
   uri: string;
   name: string;
   type: string;
+  /** For recorded clips: how long it is, and its waveform (shown on the clip in the composer). */
+  seconds?: number;
+  levels?: number[];
 }
 
 export default function ChatScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'Chat'>) {
   const { slug, channelId, title, parentId, channelType, dmUser } = route.params;
   const me = getSession()?.user;
   const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
+  const display = useDisplay();
+
+  // Tell the notification code which conversation is on screen, so a push for it is not shown on top of it.
+  useEffect(() => {
+    const show = () => setActiveChat(channelId, parentId ?? null);
+
+    show();
+    const offFocus = navigation.addListener('focus', show);
+    const offBlur = navigation.addListener('blur', () => setActiveChat(null));
+
+    return () => {
+      offFocus();
+      offBlur();
+      setActiveChat(null);
+    };
+  }, [navigation, channelId, parentId]);
+  // "Compact" message display: small avatars and tighter lines.
+  const avatarSize = display.density === 'compact' ? 22 : AVATAR_SIZE;
+  // With edge-to-edge the app draws behind the system navigation bar (three-button phones), so the composer
+  // and the bottom sheets keep clear of it. While the keyboard is open it already sits above that bar.
+  const bottomInset = useSafeAreaInsets().bottom;
+  const keyboardHeight = useKeyboardHeight();
+  const styles = useMemo(
+    () => createStyles(colors, avatarSize, display.density === 'compact', bottomInset),
+    [colors, avatarSize, display.density, bottomInset],
+  );
   const headerHeight = useHeaderHeight();
+  const [keyboardUp, setKeyboardUp] = useState(false);
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardUp(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardUp(false));
+
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   const base = `/w/${slug}/c/${channelId}/messages`;
 
   const listRef = useRef<FlatList<Row>>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [messages, setMessages] = useState<Message[]>([]);  const [hasMore, setHasMore] = useState(false);
   const [firstUnreadId, setFirstUnreadId] = useState<number | null>(null);
   const [channelInfo, setChannelInfo] = useState<ChannelInfo | null>(
     channelType ? { type: channelType, dmUser } : null
@@ -159,6 +306,43 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const [scheduling, setScheduling] = useState(false);
   const [focused, setFocused] = useState(false);
   const [attaching, setAttaching] = useState(false);
+  // Voice clip being recorded (seconds so far), or null when not recording.
+  const [clipSeconds, setClipSeconds] = useState<number | null>(null);
+  const [clipLevels, setClipLevels] = useState<number[]>([]);
+
+  // Leaving the conversation silences any clip still playing.
+  useEffect(
+    () => () => {
+      stopClipPlayback();
+    },
+    [],
+  );
+  const [alsoSend, setAlsoSend] = useState(false);
+  const [pinnedCount, setPinnedCount] = useState(0);
+  const [showHeading, setShowHeading] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkText, setLinkText] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollOpen, setPollOpen] = useState(false);
+  // Buzz: an urgent full-screen alert to the people in this direct or group message.
+  const [buzzOpen, setBuzzOpen] = useState(false);
+  const buzzIds = getChannelMeta(channelId)?.dmUserIds ?? (dmUser ? [dmUser.id] : []);
+  const isGuest = getMembers().find((member) => member.id === me?.id)?.role === 'guest';
+  const canBuzz = !parentId && channelInfo?.type === 'dm' && buzzIds.length > 0 && !isGuest;
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState(['', '']);
+  const [pollMultiple, setPollMultiple] = useState(false);
+  const [gifsOn, setGifsOn] = useState(false);
+  const [gifOpen, setGifOpen] = useState(false);
+  const [gifTerm, setGifTerm] = useState('');
+  const [gifs, setGifs] = useState<{ id: string; title: string; preview: string; url: string }[]>([]);
+  const [gifError, setGifError] = useState<string | null>(null);
+  const [remindFor, setRemindFor] = useState<Message | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Message | null>(null);
+  const [customWhen, setCustomWhen] = useState(false);
+  const [pickDay, setPickDay] = useState(0);
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedDraft = useRef('');
   const submitting = useRef(false);
@@ -186,16 +370,76 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     change(body.slice(0, lineStart) + prefix + body.slice(lineStart), cursor.end + prefix.length);
   };
 
+  /** A heading is a line that starts with "# ", "## " or "### "; level 0 turns it back into a paragraph. */
+  const applyHeading = (level: number) => {
+    const lineStart = body.lastIndexOf('\n', Math.max(cursor.start - 1, 0)) + 1;
+    const lineEnd = body.indexOf('\n', lineStart) === -1 ? body.length : body.indexOf('\n', lineStart);
+    const clean = body.slice(lineStart, lineEnd).replace(/^#{1,3} /, '');
+    const next = (level ? `${'#'.repeat(level)} ` : '') + clean;
+
+    change(body.slice(0, lineStart) + next + body.slice(lineEnd), lineStart + next.length);
+    setShowHeading(false);
+  };
+
+  const insertLink = () => {
+    const url = linkUrl.trim();
+    // The message has to show up in the dialog itself: the chat's own error line sits behind it.
+    if (!/^https?:\/\/\S+/i.test(url)) {
+      setLinkError('Enter a web address that starts with http:// or https://');
+      return;
+    }
+
+    // "<", ">" and "|" are the link markup itself; inside the label they would cut the link short.
+    const label = linkText.replace(/[<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+    const piece = label ? `<${url}|${label}>` : url;
+    change(body.slice(0, cursor.start) + piece + body.slice(cursor.end), cursor.start + piece.length);
+    setLinkError(null);
+    setLinkOpen(false);
+  };
+
   const insert = (text: string) => {
     const { start, end } = cursor;
     change(body.slice(0, start) + text + body.slice(end), start + text.length);
   };
 
   const mentionQuery = body.slice(0, cursor.end).match(/(?:^|\s)@([^\s@]*)$/)?.[1];
+  // Who is in this conversation, so a mention can say "Not in channel" (channels only; a DM is always its people).
+  const [memberIds, setMemberIds] = useState<number[] | null>(null);
+  const hintFor = (name: string) => {
+    if (name === 'channel') return 'Notify everyone in this conversation';
+    if (name === 'here') return 'Notify everyone online';
+
+    const person = getMembers().find((member) => member.name === name);
+
+    return person && memberIds && !memberIds.includes(person.id) ? 'Not in channel' : '';
+  };
   const suggestions =
     mentionQuery === undefined
       ? []
-      : mentionNames(me?.id).filter((name) => name.toLowerCase().includes(mentionQuery.toLowerCase())).slice(0, 5);
+      : mentionNames(me?.id)
+          .filter((name) => name.toLowerCase().includes(mentionQuery.toLowerCase()))
+          .slice(0, 8)
+          .map((name) => ({ name, hint: hintFor(name) }));
+
+  // ":smi" offers emoji; "#gen" offers channels. Enter or a tap fills it in.
+  const emojiQuery = body.slice(0, cursor.end).match(/(?:^|\s):([a-z0-9_+-]{2,})$/i)?.[1];
+  const emojiOptions =
+    emojiQuery === undefined
+      ? []
+      : [
+          ...getExtras()
+            .emojis.filter((emoji) => emoji.name.startsWith(emojiQuery.toLowerCase()))
+            .slice(0, 3)
+            .map((emoji) => ({ name: emoji.name, char: `:${emoji.name}:` })),
+          ...searchShortcodes(emojiQuery, 8),
+        ].slice(0, 8);
+  const channelQuery = body.slice(0, cursor.end).match(/(?:^|\s)#([a-z0-9_-]*)$/i)?.[1];
+  const channelOptions =
+    channelQuery === undefined
+      ? []
+      : listChannels()
+          .filter((channel) => channel.name.toLowerCase().includes(channelQuery.toLowerCase()))
+          .slice(0, 8);
 
   const slashOptions = editing || parentId || files.length > 0 ? [] : matchCommands(body);
 
@@ -203,6 +447,17 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     const start = cursor.end - (mentionQuery?.length ?? 0) - 1;
     const mention = `@${name} `;
     change(body.slice(0, start) + mention + body.slice(cursor.end), start + mention.length);
+  };
+
+  const pickEmoji = (char: string) => {
+    const start = cursor.end - (emojiQuery?.length ?? 0) - 1;
+    change(body.slice(0, start) + char + body.slice(cursor.end), start + char.length);
+  };
+
+  const pickChannel = (name: string) => {
+    const start = cursor.end - (channelQuery?.length ?? 0) - 1;
+    const text = `#${name} `;
+    change(body.slice(0, start) + text + body.slice(cursor.end), start + text.length);
   };
 
   // Drafts belong to the channel; thread replies and edits are not saved.
@@ -232,6 +487,34 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     return () => clearTimeout(timer);
   }, [body, channelId, editing, parentId, slug]);
 
+  // Messages waiting to go out in this conversation, for the banner above the composer.
+  const [scheduledHere, setScheduledHere] = useState<{ id: number; send_at: string }[]>([]);
+
+  const loadScheduled = useCallback(() => {
+    if (parentId) return;
+
+    api<{ id: number; channel_id: number; send_at: string; failed: boolean }[]>(`/w/${slug}/scheduled`)
+      .then((items) => setScheduledHere(items.filter((item) => item.channel_id === channelId && !item.failed)))
+      .catch(() => {});
+  }, [slug, channelId, parentId]);
+
+  useEffect(() => {
+    loadScheduled();
+  }, [loadScheduled]);
+
+  // The other person's clock, shown in a DM only when it is not the same as mine.
+  const [, setClockTick] = useState(0);
+  const partner = channelInfo?.dmUser ? getMembers().find((member) => member.id === channelInfo.dmUser?.id) : undefined;
+  const theirTime = partner && timezonesDiffer(deviceTimezone(), partner.timezone) ? localTimeFor(partner.timezone) : null;
+
+  useEffect(() => {
+    if (!partner?.timezone) return;
+
+    const timer = setInterval(() => setClockTick((value) => value + 1), 30000);
+
+    return () => clearInterval(timer);
+  }, [partner?.timezone]);
+
   const schedule = async (at: Date) => {
     setScheduling(false);
     submitting.current = true;
@@ -240,6 +523,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       savedDraft.current = '';
       setBody('');
       setNotice(`Scheduled for ${at.toLocaleString()}.`);
+      loadScheduled();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -254,6 +538,20 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         ? undefined
         : () => (
             <View style={styles.headerLinks}>
+              {pinnedCount > 0 && (
+                <Pressable
+                  accessibilityLabel={`${pinnedCount} pinned`}
+                  accessibilityRole="button"
+                  onPress={() => navigation.navigate('Pins', { slug, channelId, title })}
+                >
+                  <Ionicons name="pin-outline" size={22} color={colors.text} />
+                </Pressable>
+              )}
+              {canBuzz && (
+                <Pressable accessibilityLabel="Buzz" accessibilityRole="button" onPress={() => setBuzzOpen(true)}>
+                  <Ionicons name="flash" size={22} color="#F5B800" />
+                </Pressable>
+              )}
               <Pressable
                 accessibilityLabel="Huddle"
                 accessibilityRole="button"
@@ -271,7 +569,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             </View>
           ),
     });
-  }, [navigation, title, parentId, slug, channelId, styles, colors]);
+  }, [navigation, title, parentId, slug, channelId, styles, colors, pinnedCount, canBuzz]);
 
   const load = useCallback(async () => {
     try {
@@ -315,7 +613,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     if (!firstUnreadId || messages.length === 0 || parentId) return;
 
     // Find the index of the unread divider in the reversed rows
-    const rowsForScroll = buildRows(messages, firstUnreadId).reverse();
+    const rowsForScroll = buildRows(messagesRef.current, firstUnreadId).reverse();
     const unreadIndex = rowsForScroll.findIndex((row) => row.kind === 'unread');
 
     if (unreadIndex !== -1 && listRef.current) {
@@ -340,39 +638,113 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     [],
   );
 
+  // The channel list also holds replies that were "also sent to the channel"; a thread holds only its own replies.
   const belongsHere = useCallback(
-    (message: Message) => (parentId ? message.parent_id === parentId : message.parent_id === null),
+    (message: Message) =>
+      parentId ? message.parent_id === parentId : message.parent_id === null || !!message.also_in_channel,
     [parentId],
   );
 
   useEffect(() => {
-    const channel = `private-channel.${channelId}`;
     const stops = [
-      listen<Message>(channel, 'message.sent', (message) => {
+      listenStream<Message>(channelId, 'message.sent', (message) => {
         if (belongsHere(message)) {
           add(message);
           if (!parentId && message.user.id !== me?.id) api(`/w/${slug}/c/${channelId}/read`, 'POST').catch(() => {});
-        } else if (message.parent_id !== null) {
+        }
+
+        // A reply, wherever it shows, changes the count (and the avatars) on its thread's first message.
+        if (message.parent_id !== null) {
           setMessages((current) =>
             current.map((m) =>
-              m.id === message.parent_id ? { ...m, reply_count: message.parent_reply_count ?? m.reply_count } : m,
+              m.id === message.parent_id
+                ? {
+                    ...m,
+                    reply_count: message.parent_reply_count ?? m.reply_count,
+                    // The newest replier goes first, and nobody shows twice.
+                    reply_user_ids: [message.user.id, ...(m.reply_user_ids ?? []).filter((id) => id !== message.user.id)].slice(0, 5),
+                  }
+                : m,
             ),
           );
         }
       }),
-      listen<Message>(channel, 'message.updated', (message) =>
-        setMessages((current) => current.map((m) => (m.id === message.id ? message : m))),
-      ),
-      listen<{ id: number }>(channel, 'message.deleted', ({ id }) =>
+      listenStream<Message>(channelId, 'message.updated', (message) => {
+        // Someone pinned or un-pinned: the pin button and its count follow.
+        if (!parentId && messagesRef.current.find((m) => m.id === message.id)?.pinned !== message.pinned) loadDetailsRef.current();
+
+        setMessages((current) => current.map((m) => (m.id === message.id ? message : m)));
+      }),
+      listenStream<{ id: number }>(channelId, 'message.deleted', ({ id }) =>
         setMessages((current) => current.filter((m) => m.id !== id)),
       ),
-      listen<{ id: number; reactions: Message['reactions'] }>(channel, 'reaction.updated', ({ id, reactions }) =>
+      listenStream<{ id: number; reactions: Message['reactions'] }>(channelId, 'reaction.updated', ({ id, reactions }) =>
         setMessages((current) => current.map((m) => (m.id === id ? { ...m, reactions } : m))),
       ),
     ];
 
     return () => stops.forEach((stop) => stop());
   }, [add, belongsHere, channelId, me?.id, parentId, slug]);
+
+  // "Jump to…": load older pages until the day is in the list, then scroll to its first message and flash it.
+  const [dayMenu, setDayMenu] = useState(false);
+  const [datePrompt, setDatePrompt] = useState(false);
+  const [dateText, setDateText] = useState('');
+  const [highlightId, setHighlightId] = useState<number | null>(null);
+  const [jumping, setJumping] = useState(false);
+  const jumpTarget = useRef<number | null>(null);
+
+  const jumpTo = async (target: Date | 'beginning') => {
+    setDayMenu(false);
+    setDatePrompt(false);
+    setJumping(true);
+
+    try {
+      let list = messages;
+      let more = hasMore;
+      const wanted = target === 'beginning' ? null : startOfDay(target);
+
+      // "The very beginning" stops after 60 pages.
+      for (let page = 0; page < 60 && more && list[0]; page += 1) {
+        if (wanted && new Date(list[0].created_at) <= wanted) break;
+
+        const data = await api<{ messages: Message[]; hasMore: boolean }>(`${base}?before=${list[0].id}`);
+        list = [...data.messages, ...list];
+        more = data.hasMore;
+      }
+
+      const landing = wanted ? list.find((message) => new Date(message.created_at) >= wanted) : list[0];
+
+      setMessages(list);
+      setHasMore(more);
+
+      if (landing) {
+        jumpTarget.current = landing.id;
+        setHighlightId(landing.id);
+      } else {
+        setNotice('There are no messages on or after that day.');
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setJumping(false);
+    }
+  };
+
+  useEffect(() => {
+    const id = jumpTarget.current;
+    if (id === null) return;
+
+    const index = buildRows(messages, null, null, undefined, true, !!parentId)
+      .reverse()
+      .findIndex((row) => row.kind === 'message' && row.message.id === id);
+
+    if (index === -1) return;
+
+    jumpTarget.current = null;
+    setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 }), 300);
+    setTimeout(() => setHighlightId(null), 3000);
+  }, [messages, parentId]);
 
   const loadOlder = async () => {
     if (!hasMore || parentId || !messages[0]) return;
@@ -408,13 +780,18 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       } else {
         const form = new FormData();
         form.append('body', text);
-        if (parentId) form.append('parent_id', String(parentId));
+        if (parentId) {
+          form.append('parent_id', String(parentId));
+          // The server ignores the flag on a top-level message.
+          if (alsoSend) form.append('also_in_channel', '1');
+        }
         outgoing.forEach((file) => {
           form.append('files[]', { uri: file.uri, name: file.name, type: file.type } as unknown as Blob);
         });
 
         const message = await api<Message>(base, 'POST', form);
         if (belongsHere(message)) add(message);
+        setAlsoSend(false);
       }
       savedDraft.current = '';
     } catch (e) {
@@ -424,6 +801,97 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     } finally {
       submitting.current = false;
       setSending(false);
+    }
+  };
+
+  const createPoll = async () => {
+    const options = pollOptions.map((option) => option.trim()).filter(Boolean);
+
+    // Same wording the server uses; shown inside the dialog, since the chat's own error line sits behind it.
+    if (!pollQuestion.trim() || new Set(options.map((option) => option.toLowerCase())).size < 2) {
+      setPollError('A poll needs a question and at least two different options.');
+      return;
+    }
+
+    setPollError(null);
+
+    try {
+      const message = await api<Message>(`/w/${slug}/c/${channelId}/polls`, 'POST', {
+        question: pollQuestion.trim(),
+        options,
+        multiple: pollMultiple,
+      });
+
+      add(message);
+      setPollOpen(false);
+      setPollQuestion('');
+      setPollOptions(['', '']);
+      setPollMultiple(false);
+    } catch (e) {
+      setPollError((e as Error).message || 'Could not create the poll.');
+    }
+  };
+
+  // Members (for "Not in channel") and how many messages are pinned (the pin button shows only when there are some).
+  const messagesRef = useRef<Message[]>([]);
+  const loadDetailsRef = useRef<() => void>(() => {});
+  const loadDetails = useCallback(() => {
+    if (parentId) return;
+
+    api<{ member_ids?: number[]; pinned_count?: number }>(`/w/${slug}/c/${channelId}`)
+      .then((details) => {
+        setMemberIds(details.member_ids ?? null);
+        setPinnedCount(details.pinned_count ?? 0);
+      })
+      .catch(() => {});
+  }, [slug, channelId, parentId]);
+
+  useEffect(() => {
+    loadDetailsRef.current = loadDetails;
+    loadDetails();
+  }, [loadDetails]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  // The GIF button shows only when the server has a Tenor key.
+  useEffect(() => {
+    api<{ gifs_enabled?: boolean }>('/config')
+      .then((config) => setGifsOn(!!config.gifs_enabled))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!gifOpen) return;
+
+    const timer = setTimeout(() => {
+      api<{ id: string; title: string; preview: string; url: string }[]>(`/w/${slug}/gifs?q=${encodeURIComponent(gifTerm.trim())}`)
+        .then((results) => {
+          setGifs(results);
+          setGifError(null);
+        })
+        .catch((e) => {
+          setGifs([]);
+          setGifError((e as Error).message);
+        });
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [gifOpen, gifTerm, slug]);
+
+  // A GIF goes out as a message whose text is just the Tenor link; messages like that show as an image.
+  const sendGif = async (url: string) => {
+    setGifOpen(false);
+
+    try {
+      const form = new FormData();
+      form.append('body', url);
+      if (parentId) form.append('parent_id', String(parentId));
+      const message = await api<Message>(base, 'POST', form);
+      if (belongsHere(message)) add(message);
+    } catch (e) {
+      setError((e as Error).message);
     }
   };
 
@@ -461,6 +929,86 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     }
   };
 
+  // Same limits as the web composer: audio up to 5 minutes, video up to 2 minutes, files up to 10 MB.
+  const AUDIO_LIMIT = 300;
+  const VIDEO_LIMIT = 120;
+  const CLIP_BYTES = 10 * 1024 * 1024;
+
+  const recordAudio = async () => {
+    try {
+      setClipSeconds(0);
+      setClipLevels([]);
+      await stopClipPlayback();
+      await startClip(
+        (seconds, level) => {
+          setClipSeconds(seconds);
+          setClipLevels((current) => [...current.slice(-35), level]);
+        },
+        AUDIO_LIMIT,
+        () => finishAudio(),
+      );
+    } catch (e) {
+      setClipSeconds(null);
+      setError((e as Error).message || 'Could not start recording.');
+    }
+  };
+
+  const finishAudio = async () => {
+    try {
+      const clip = await stopClip();
+
+      setClipSeconds(null);
+      setFiles((current) => [...current, { uri: clip.uri, name: clip.name, type: clip.type, seconds: clip.seconds, levels: clip.levels }].slice(0, 3));
+    } catch (e) {
+      setClipSeconds(null);
+      setError((e as Error).message || 'Could not save the recording.');
+    }
+  };
+
+  const discardAudio = async () => {
+    await cancelClip();
+    setClipSeconds(null);
+  };
+
+  const recordVideo = async () => {
+    // The app declares the camera permission (huddle video), so the picker leaves asking for it to us.
+    // The microphone is asked for too, so the clip has sound.
+    if (Platform.OS === 'android') {
+      const granted = await PermissionsAndroid.requestMultiple([
+        PermissionsAndroid.PERMISSIONS.CAMERA,
+        PermissionsAndroid.PERMISSIONS.RECORD_AUDIO,
+      ]);
+
+      if (granted[PermissionsAndroid.PERMISSIONS.CAMERA] !== PermissionsAndroid.RESULTS.GRANTED) {
+        setError('Allow the camera to record a video clip.');
+
+        return;
+      }
+    }
+
+    const result = await launchCamera({ mediaType: 'video', videoQuality: 'low', durationLimit: VIDEO_LIMIT, saveToPhotos: false });
+    const asset = result.assets?.[0];
+
+    if (result.didCancel || !asset?.uri) {
+      if (result.errorMessage) setError(result.errorMessage);
+
+      return;
+    }
+
+    if (asset.fileSize && asset.fileSize > CLIP_BYTES) {
+      setError('That clip is over 10 MB. Record a shorter one.');
+
+      return;
+    }
+
+    setFiles((current) =>
+      [
+        ...current,
+        { uri: asset.uri as string, name: `video-clip-${Date.now()}.mp4`, type: asset.type ?? 'video/mp4', seconds: asset.duration },
+      ].slice(0, 3),
+    );
+  };
+
   const react = async (message: Message, emoji: string) => {
     setSelected(null);
     const data = await api<{ reactions: Message['reactions'] }>(`${base}/${message.id}/reactions`, 'POST', { emoji });
@@ -471,6 +1019,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     setSelected(null);
     const updated = await api<Message>(`${base}/${message.id}/pin`, 'POST');
     setMessages((current) => current.map((m) => (m.id === updated.id ? updated : m)));
+    loadDetails();
   };
 
   const save = async (message: Message) => {
@@ -542,28 +1091,165 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
           </ScrollView>
         )}
 
-        {documents.map((file) => (
-          <Pressable key={file.id} onPress={() => Linking.openURL(fileSource(file.url).uri)} style={styles.file}>
-            <Ionicons name="document-outline" size={15} color={colors.accent} />
-            <Text style={styles.link}>{file.name}</Text>
-          </Pressable>
-        ))}
+        {documents.map((file) => {
+          const openOutside = () => openAttachment(file).catch((e) => setError((e as Error).message || 'Could not open the file.'));
+
+          // Audio plays right in the message; if the phone cannot, the file opens in the app that plays it.
+          if (file.kind === 'audio') return <AudioMessageCard key={file.id} file={file} onFallback={openOutside} />;
+          if (file.kind === 'video') return <VideoMessageCard key={file.id} file={file} onPress={openOutside} />;
+
+          return (
+            <Pressable key={file.id} accessibilityHint="Opens the file in another app" onPress={openOutside} style={styles.file}>
+              <Ionicons name={FILE_ICONS[file.kind ?? 'file'] ?? 'document-outline'} size={15} color={colors.accent} />
+              <Text style={styles.link}>{file.name}</Text>
+              {file.kind === 'pdf' && <Text style={styles.fileHint}>Preview</Text>}
+            </Pressable>
+          );
+        })}
       </>
     );
   };
 
-  const renderMessage = (message: Message, grouped: boolean) => (
+  const nameOfUser = (id: number) => (id === me?.id ? 'You' : (personNameById(id) ?? 'Someone'));
+
+  /** "Name joined #ops." as a grey line; the optional body adds who did it ("Added by Jaimin"). */
+  const renderEvent = (message: Message) => {
+    const verb = message.event === 'joined' ? 'joined' : message.event === 'left' ? 'left' : 'was removed from';
+    const where = title.startsWith('#') ? title : `#${title}`;
+
+    return (
+      <View style={styles.eventRow}>
+        <Text style={styles.eventText}>
+          {message.user.name} {verb} {where}.{message.body ? ` ${message.body}` : ''}
+        </Text>
+      </View>
+    );
+  };
+
+  const renderHuddle = (message: Message) => {
+    const huddle = message.huddle;
+    if (!huddle) return null;
+
+    if (huddle.active) {
+      const names = huddle.active_ids.map(nameOfUser).join(', ');
+
+      return (
+        <View style={styles.huddleCard}>
+          <Text style={styles.huddleTitle}>🎧 Huddle in progress</Text>
+          {!!names && <Text style={styles.huddleText}>{names}</Text>}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => navigation.navigate('Huddle', { slug, channelId, title })}
+            style={styles.huddleJoin}
+          >
+            <Text style={styles.huddleJoinText}>Join</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
+    // "You" comes first; "were" for two or more people (or just you), "was" for one other person.
+    const ordered = [...huddle.participant_ids.filter((id) => id === me?.id), ...huddle.participant_ids.filter((id) => id !== me?.id)];
+    const names = ordered.map(nameOfUser);
+    const list = names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    const verb = names.length >= 2 || ordered[0] === me?.id ? 'were' : 'was';
+
+    return (
+      <View style={styles.huddleCard}>
+        <Text style={styles.huddleText}>
+          🎧 A huddle happened.
+          {list ? ` ${list} ${verb} in the huddle` : ''}
+          {huddle.duration_seconds ? ` for ${durationText(huddle.duration_seconds)}` : ''}.
+        </Text>
+      </View>
+    );
+  };
+
+  const votePoll = async (message: Message, option: number) => {
+    try {
+      const updated = await api<Message>(`/w/${slug}/c/${channelId}/polls/${message.poll?.id}/vote`, 'POST', { option });
+      setMessages((current) => current.map((m) => (m.id === updated.id ? updated : m)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const closePoll = async (message: Message) => {
+    try {
+      const updated = await api<Message>(`/w/${slug}/c/${channelId}/polls/${message.poll?.id}/close`, 'POST');
+      setMessages((current) => current.map((m) => (m.id === updated.id ? updated : m)));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const renderPoll = (message: Message) => {
+    const poll = message.poll;
+    if (!poll) return null;
+
+    const total = poll.options.reduce((sum, option) => sum + option.voter_ids.length, 0);
+
+    return (
+      <View style={styles.poll}>
+        <Text style={styles.pollQuestion}>📊 {poll.question}</Text>
+        {poll.options.map((option, index) => {
+          const count = option.voter_ids.length;
+          const mine = option.voter_ids.includes(me?.id ?? 0);
+
+          return (
+            <Pressable
+              key={`${index}-${option.text}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: mine, disabled: poll.closed }}
+              disabled={poll.closed}
+              onPress={() => votePoll(message, index)}
+              style={[styles.pollOption, mine && styles.pollMine]}
+            >
+              <Text style={styles.pollOptionText}>{option.text}</Text>
+              <Text style={styles.pollCount}>
+                {count} · {total ? Math.round((count / total) * 100) : 0}%
+              </Text>
+            </Pressable>
+          );
+        })}
+        <Text style={styles.pollMeta}>
+          {poll.voters} {poll.voters === 1 ? 'person' : 'people'} voted{poll.multiple ? ' · multiple choice' : ''}
+          {poll.closed ? ' · closed' : ''}
+        </Text>
+        {message.user.id === me?.id && (
+          <Pressable accessibilityRole="button" onPress={() => closePoll(message)}>
+            <Text style={styles.link}>{poll.closed ? 'Reopen poll' : 'Close poll'}</Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  };
+
+  // A buzz line: who was buzzed, why, and each answer (kept live by the server).
+  const renderBuzz = (message: Message) =>
+    message.buzz ? (
+      <View style={styles.buzzRow}>
+        <BuzzNote buzz={message.buzz} meId={me?.id ?? 0} senderId={message.user.id} senderName={personName(message.user)} slug={slug} />
+      </View>
+    ) : null;
+
+  const renderMessage = (message: Message, grouped: boolean) => message.event === 'buzz' ? renderBuzz(message) : message.event ? renderEvent(message) : (
     <Pressable
       accessibilityHint="Opens message actions"
       disabled={message.removed}
       onLongPress={() => setSelected(message)}
-      style={[styles.message, grouped && styles.messageGrouped]}
+      style={[
+        styles.message,
+        grouped && styles.messageGrouped,
+        message.pinned && styles.messagePinned,
+        (highlightId === message.id || (!!parentId && message.id === parentId)) && styles.messageHighlight,
+      ]}
     >
-      {grouped ? <View style={styles.avatarSpacer} /> : <Avatar user={message.user} size={AVATAR_SIZE} />}
+      {grouped ? <View style={styles.avatarSpacer} /> : <Avatar user={message.user} size={avatarSize} />}
       <View style={styles.messageBody}>
         {!grouped && (
           <View style={styles.meta}>
-            <Text style={styles.author}>{message.user.name}</Text>
+            <Text style={styles.author}>{personName(message.user)}</Text>
             {message.is_bot && <Text style={styles.appBadge}>APP</Text>}
             <Text style={styles.time}>{time(message.created_at)}</Text>
           </View>
@@ -572,15 +1258,36 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         {message.pinned && (
           <View style={styles.pinnedRow}>
             <Ionicons name="pin" size={12} color={colors.muted} />
-            <Text style={styles.pinned}>Pinned</Text>
+            <Text style={styles.pinned}>
+              {message.pinned_by ? `Pinned by ${message.pinned_by === me?.id ? 'you' : nameOfUser(message.pinned_by)}` : 'Pinned'}
+            </Text>
           </View>
+        )}
+
+        {!!message.also_in_channel && !!message.thread_parent && !parentId && (
+          <Pressable
+            accessibilityHint="Opens the thread"
+            onPress={() =>
+              navigation.push('Chat', { slug, channelId, title, parentId: message.parent_id ?? message.thread_parent?.id })
+            }
+          >
+            <Text numberOfLines={1} style={styles.alsoHeader}>
+              Replied to a thread: {message.thread_parent.user_name}: {message.thread_parent.excerpt}
+            </Text>
+          </Pressable>
         )}
 
         {message.removed ? (
           <Text style={styles.removed}>This message was deleted.</Text>
+        ) : message.huddle ? (
+          renderHuddle(message)
+        ) : TENOR_GIF.test(message.body) ? (
+          <Image resizeMode="contain" source={{ uri: message.body.trim() }} style={styles.gifMessage} />
         ) : (
-          !!message.body && <RichText text={message.body} />
+          !!message.body && <RichText text={message.poll ? message.poll.question : message.body} />
         )}
+
+        {!message.removed && !message.huddle && renderPoll(message)}
         {message.edited_at && <Text style={styles.time}>(edited)</Text>}
 
         {message.cards.map((card, index) => (
@@ -621,6 +1328,11 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             onPress={() => navigation.push('Chat', { slug, channelId, title, parentId: message.id })}
             style={styles.replyRow}
           >
+            {(message.reply_user_ids ?? []).slice(0, 5).map((id) => {
+              const replier = getMembers().find((member) => member.id === id);
+
+              return replier ? <Avatar key={id} user={replier} size={20} /> : null;
+            })}
             <Text style={styles.replyText}>
               {message.reply_count} {message.reply_count === 1 ? 'reply' : 'replies'}
             </Text>
@@ -636,7 +1348,21 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       return (
         <View style={styles.dayRow}>
           <View style={styles.dayLine} />
-          <Text style={styles.dayLabel}>{item.label}</Text>
+          <Pressable accessibilityHint="Jump to another day" accessibilityRole="button" onPress={() => setDayMenu(true)} style={styles.dayButton}>
+            <Text style={styles.dayLabel}>{item.label}</Text>
+            <Ionicons name="chevron-down" size={13} color={colors.textSecondary} />
+          </Pressable>
+          <View style={styles.dayLine} />
+        </View>
+      );
+    }
+
+    if (item.kind === 'replies') {
+      return (
+        <View style={styles.dayRow}>
+          <Text style={styles.dayLabel}>
+            {item.count} {item.count === 1 ? 'reply' : 'replies'}
+          </Text>
           <View style={styles.dayLine} />
         </View>
       );
@@ -687,16 +1413,18 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             <>
               <View style={styles.conversationChannelIcon}>
                 <Ionicons
-                  name={info.type === 'private' ? 'lock-closed' : 'grid'}
+                  name={info.type === 'dm' ? 'people' : info.type === 'private' ? 'lock-closed' : 'grid'}
                   size={40}
                   color={colors.textSecondary}
                 />
               </View>
               <Text style={styles.conversationName}>
-                {info.type === 'private' ? '' : '#'}{displayName}
+                {info.type === 'public' ? '#' : ''}{displayName.replace(/^#/, '')}
               </Text>
               <Text style={styles.conversationDesc}>
-                This is the very beginning of the {channelTitle} channel.
+                {info.type === 'dm'
+                  ? `This is the very beginning of your group conversation with ${displayName.replace(/^#/, '')}.`
+                  : `This is the very beginning of the ${channelTitle} channel.`}
               </Text>
             </>
           )}
@@ -709,7 +1437,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
 
   // The list is inverted, so the newest row has to come first.
   const rows = useMemo(
-    () => buildRows(messages, firstUnreadId, parentId ? null : channelInfo, title, hasMore).reverse(),
+    () => buildRows(messages, firstUnreadId, parentId ? null : channelInfo, title, hasMore, !!parentId).reverse(),
     [messages, firstUnreadId, channelInfo, title, hasMore, parentId]
   );
 
@@ -761,6 +1489,16 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         <View style={styles.filesPreview}>
           {files.map((file, index) => {
             const isImage = file.type.startsWith('image/');
+            const remove = () => setFiles(files.filter((_, i) => i !== index));
+
+            if (file.type.startsWith('audio/') && file.seconds) {
+              return <AudioClipChip key={`${file.name}-${index}`} levels={file.levels ?? []} onRemove={remove} seconds={file.seconds} uri={file.uri} />;
+            }
+
+            if (file.type.startsWith('video/')) {
+              return <VideoClipTile key={`${file.name}-${index}`} onRemove={remove} seconds={file.seconds} />;
+            }
+
             return (
               <View key={`${file.name}-${index}`} style={styles.filePreviewItem}>
                 {isImage ? (
@@ -791,9 +1529,24 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         </Pressable>
       ))}
 
-      {suggestions.map((name) => (
+      {suggestions.map(({ name, hint }) => (
         <Pressable key={name} accessibilityRole="button" onPress={() => pickMention(name)} style={styles.suggestion}>
           <Text style={styles.actionText}>@{name}</Text>
+          {!!hint && <Text style={styles.hint}>{hint}</Text>}
+        </Pressable>
+      ))}
+
+      {emojiOptions.map(({ name, char }) => (
+        <Pressable key={`e-${name}`} accessibilityRole="button" onPress={() => pickEmoji(char)} style={styles.suggestion}>
+          <Text style={styles.actionText}>{char.startsWith(':') ? '🙂' : char}  :{name}:</Text>
+        </Pressable>
+      ))}
+
+      {channelOptions.map((channel) => (
+        <Pressable key={`c-${channel.id}`} accessibilityRole="button" onPress={() => pickChannel(channel.name)} style={styles.suggestion}>
+          <Text style={styles.actionText}>
+            {channel.type === 'private' ? '🔒' : '#'} {channel.name}
+          </Text>
         </Pressable>
       ))}
 
@@ -826,12 +1579,75 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
           <Pressable accessibilityLabel="Blockquote" onPress={() => prefixLine('> ')} style={styles.tool}>
             <Text style={styles.formatQuote}>&#8220;</Text>
           </Pressable>
+          <Pressable accessibilityLabel="Code block" onPress={() => wrap('```')} style={styles.tool}>
+            <Ionicons name="terminal-outline" size={19} color={colors.textSecondary} />
+          </Pressable>
+
+          <View style={styles.formatDivider} />
+
+          <Pressable accessibilityLabel="Heading" onPress={() => setShowHeading(!showHeading)} style={styles.tool}>
+            <Ionicons name="text" size={19} color={showHeading ? colors.accent : colors.textSecondary} />
+          </Pressable>
+          <Pressable
+            accessibilityLabel="Link"
+            onPress={() => {
+              setLinkText(body.slice(cursor.start, cursor.end));
+              setLinkUrl('');
+              setLinkOpen(true);
+            }}
+            style={styles.tool}
+          >
+            <Ionicons name="link" size={19} color={colors.textSecondary} />
+          </Pressable>
         </View>
+      )}
+
+      {showFormat && showHeading && (
+        <View style={styles.formatRow}>
+          {HEADINGS.map(([level, label]) => (
+            <Pressable key={label} accessibilityRole="button" onPress={() => applyHeading(level)} style={styles.headingChip}>
+              <Text style={styles.headingChipText}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      {!parentId && scheduledHere.length > 0 && (
+        <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Scheduled', { slug })} style={styles.infoBar}>
+          <Text style={styles.infoText}>
+            🕒 Your message will be sent {whenText(new Date(scheduledHere[0].send_at))}
+            {scheduledHere.length > 1 ? ` (+${scheduledHere.length - 1} more)` : ''}. <Text style={styles.link}>See all scheduled messages</Text>
+          </Text>
+        </Pressable>
+      )}
+
+      {!parentId && !!theirTime && partner && (
+        <Text style={styles.localTime}>🕒 It's {theirTime} for {personName(partner)}</Text>
+      )}
+
+      {parentId && !editing && (
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: alsoSend }}
+          onPress={() => setAlsoSend(!alsoSend)}
+          style={styles.alsoRow}
+        >
+          <Ionicons name={alsoSend ? 'checkbox' : 'square-outline'} size={20} color={alsoSend ? colors.accent : colors.textSecondary} />
+          <Text style={styles.alsoText}>
+            {channelInfo?.type === 'dm' ? 'Also send as direct message' : `Also send to ${title.startsWith('#') ? title : `#${title}`}`}
+          </Text>
+        </Pressable>
       )}
 
       {/* Slack keeps the composer as one slim pill until you tap it, then opens it
           into a text area with its tool row underneath. */}
-      <View style={[styles.composer, expanded ? styles.composerExpanded : styles.composerCollapsed]}>
+      <View
+        style={[
+          styles.composer,
+          expanded ? styles.composerExpanded : styles.composerCollapsed,
+          { paddingBottom: (expanded ? 8 : 10) + (keyboardUp ? 0 : bottomInset) },
+        ]}
+      >
         {expanded && <View style={styles.grabber} />}
 
         <View style={expanded ? styles.inputRowExpanded : styles.inputRowCollapsed}>
@@ -857,6 +1673,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               setCursor(event.nativeEvent.selection);
               setForcedCaret(undefined);
             }}
+            maxLength={4000}
             placeholder={parentId ? 'Reply…' : `Message ${title}`}
             placeholderTextColor={colors.muted}
             selection={forcedCaret}
@@ -864,11 +1681,6 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             value={body}
           />
 
-          {!expanded && (
-            <Pressable accessibilityLabel="Record audio" style={styles.tool}>
-              <Ionicons name="mic-outline" size={22} color={colors.textSecondary} />
-            </Pressable>
-          )}
         </View>
 
         {expanded && (
@@ -891,6 +1703,12 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
 
             <View style={styles.toolSpacer} />
 
+            {!editing && !parentId && canSend && (
+              <Pressable accessibilityLabel="Schedule message" accessibilityRole="button" onPress={() => setScheduling(true)} style={styles.tool}>
+                <Ionicons name="chevron-down" size={20} color={colors.textSecondary} />
+              </Pressable>
+            )}
+
             <Pressable
               accessibilityHint="Hold to schedule this message"
               accessibilityLabel={editing ? 'Save' : 'Send'}
@@ -911,6 +1729,8 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       </View>
 
       {/* Photos and files live behind the + button, the way Slack hides them. */}
+      {canBuzz && <BuzzSend channelId={channelId} initialIds={buzzIds} onClose={() => setBuzzOpen(false)} slug={slug} visible={buzzOpen} />}
+
       <Modal animationType="fade" onRequestClose={() => setAttaching(false)} transparent visible={attaching}>
         <Pressable onPress={() => setAttaching(false)} style={styles.backdrop}>
           <View style={styles.sheet}>
@@ -934,8 +1754,80 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               <Ionicons name="document-outline" size={20} color={colors.textSecondary} />
               <Text style={styles.actionText}>File</Text>
             </Pressable>
+            <Pressable
+              onPress={() => {
+                setAttaching(false);
+                recordAudio();
+              }}
+              style={styles.action}
+            >
+              <Ionicons name="mic-outline" size={20} color={colors.textSecondary} />
+              <Text style={styles.actionText}>Record audio clip</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setAttaching(false);
+                recordVideo();
+              }}
+              style={styles.action}
+            >
+              <Ionicons name="videocam-outline" size={20} color={colors.textSecondary} />
+              <Text style={styles.actionText}>Record video clip</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setAttaching(false);
+                // A code block with the caret inside it, like the web's "Text snippet".
+                const start = cursor.start;
+                const block = '```\n\n```';
+                change(body.slice(0, start) + block + body.slice(cursor.end), start + 4);
+                setFocused(true);
+              }}
+              style={styles.action}
+            >
+              <Ionicons name="code-slash-outline" size={20} color={colors.textSecondary} />
+              <Text style={styles.actionText}>Text snippet</Text>
+            </Pressable>
+            {!parentId && (
+              <Pressable
+                onPress={() => {
+                  setAttaching(false);
+                  setPollOpen(true);
+                }}
+                style={styles.action}
+              >
+                <Ionicons name="stats-chart-outline" size={20} color={colors.textSecondary} />
+                <Text style={styles.actionText}>Poll</Text>
+              </Pressable>
+            )}
+            {gifsOn && (
+              <Pressable
+                onPress={() => {
+                  setAttaching(false);
+                  setGifOpen(true);
+                }}
+                style={styles.action}
+              >
+                <Ionicons name="film-outline" size={20} color={colors.textSecondary} />
+                <Text style={styles.actionText}>GIF</Text>
+              </Pressable>
+            )}
           </View>
         </Pressable>
+      </Modal>
+
+      {/* Voice clip recorder, like Slack's: X to throw it away, the waveform as it happens, the timer, a blue tick to keep it */}
+      <Modal animationType="fade" onRequestClose={discardAudio} transparent visible={clipSeconds !== null}>
+        <View style={styles.backdrop}>
+          <View style={styles.sheet}>
+            <View style={styles.recordingTitle}>
+              <Ionicons name="mic" size={18} color={colors.text} />
+              <Text style={styles.sheetTitle}>Recording an audio clip..</Text>
+            </View>
+            <RecordingPill levels={clipLevels} onCancel={discardAudio} onStop={finishAudio} seconds={clipSeconds ?? 0} />
+            <Text style={[styles.sheetHint, styles.recordingHint]}>Up to {AUDIO_LIMIT / 60} minutes. It is attached to your message when you stop.</Text>
+          </View>
+        </View>
       </Modal>
 
       <Modal animationType="fade" onRequestClose={() => setSelected(null)} transparent visible={selected !== null}>
@@ -951,11 +1843,16 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               >
                 <Ionicons name="add-circle-outline" size={26} color={colors.textSecondary} />
               </Pressable>
-              {EMOJIS.map((emoji) => (
-                <Pressable key={emoji} accessibilityLabel={`React with ${emoji}`} onPress={() => selected && react(selected, emoji)}>
-                  <Text style={styles.emoji}>{emoji}</Text>
-                </Pressable>
-              ))}
+              {EMOJIS.map((base) => {
+                // 👍 and 🙏 follow the skin tone chosen in Preferences.
+                const emoji = withTone(base, display.tone);
+
+                return (
+                  <Pressable key={base} accessibilityLabel={`React with ${emoji}`} onPress={() => selected && react(selected, emoji)}>
+                    <Text style={styles.emoji}>{emoji}</Text>
+                  </Pressable>
+                );
+              })}
             </View>
             {!parentId && (
               <Pressable
@@ -993,40 +1890,8 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
                 {/* Add a reminder */}
                 <Pressable
                   onPress={() => {
+                    setRemindFor(selected);
                     setSelected(null);
-                    Alert.alert(
-                      'Set a reminder',
-                      'When do you want to be reminded?',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        {
-                          text: 'In 20 minutes',
-                          onPress: async () => {
-                            const remindAt = new Date(Date.now() + 20 * 60 * 1000);
-                            await api(`/w/${slug}/c/${channelId}/messages/${selected.id}/remind`, 'POST', { remind_at: remindAt.toISOString() }).catch(() => {});
-                            setNotice('Reminder set for 20 minutes');
-                          },
-                        },
-                        {
-                          text: 'In 1 hour',
-                          onPress: async () => {
-                            const remindAt = new Date(Date.now() + 60 * 60 * 1000);
-                            await api(`/w/${slug}/c/${channelId}/messages/${selected.id}/remind`, 'POST', { remind_at: remindAt.toISOString() }).catch(() => {});
-                            setNotice('Reminder set for 1 hour');
-                          },
-                        },
-                        {
-                          text: 'Tomorrow',
-                          onPress: async () => {
-                            const remindAt = new Date();
-                            remindAt.setDate(remindAt.getDate() + 1);
-                            remindAt.setHours(9, 0, 0, 0);
-                            await api(`/w/${slug}/c/${channelId}/messages/${selected.id}/remind`, 'POST', { remind_at: remindAt.toISOString() }).catch(() => {});
-                            setNotice('Reminder set for tomorrow at 9:00 AM');
-                          },
-                        },
-                      ]
-                    );
                   }}
                   style={styles.action}
                 >
@@ -1038,7 +1903,9 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
                 <Pressable
                   onPress={async () => {
                     const session = getSession();
-                    const link = `${session?.server}/w/${slug}/c/${channelId}/p/${selected.id}`;
+                    // The web scrolls to ?message=; a reply opens its thread through ?thread= instead.
+                    const root = `${session?.server}/w/${slug}/c/${channelId}`;
+                    const link = selected.parent_id ? `${root}?thread=${selected.parent_id}` : `${root}?message=${selected.id}`;
                     Clipboard.setString(link);
                     setSelected(null);
                     setNotice('Link copied to clipboard');
@@ -1097,7 +1964,13 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               </Pressable>
             )}
             {canEdit && (
-              <Pressable onPress={() => selected && remove(selected)} style={styles.action}>
+              <Pressable
+                onPress={() => {
+                  setConfirmDelete(selected);
+                  setSelected(null);
+                }}
+                style={styles.action}
+              >
                 <Ionicons name="trash-outline" size={20} color={colors.danger} />
                 <Text style={[styles.actionText, styles.danger]}>Delete message</Text>
               </Pressable>
@@ -1122,21 +1995,363 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       <Modal animationType="fade" onRequestClose={() => setScheduling(false)} transparent visible={scheduling}>
         <Pressable onPress={() => setScheduling(false)} style={styles.backdrop}>
           <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>Send later</Text>
+            <Text style={styles.sheetTitle}>Schedule message</Text>
             {SCHEDULES.map(([label, at]) => (
               <Pressable key={label} onPress={() => schedule(at())} style={styles.action}>
                 <Ionicons name="time-outline" size={20} color={colors.textSecondary} />
                 <Text style={styles.actionText}>{label}</Text>
               </Pressable>
             ))}
+            <Pressable
+              onPress={() => {
+                setScheduling(false);
+                setCustomWhen(true);
+              }}
+              style={styles.action}
+            >
+              <Ionicons name="calendar-outline" size={20} color={colors.textSecondary} />
+              <Text style={styles.actionText}>Custom time…</Text>
+            </Pressable>
           </View>
+        </Pressable>
+      </Modal>
+
+      {/* Custom time: a day, then a half-hour slot that is still in the future */}
+      <Modal animationType="fade" onRequestClose={() => setCustomWhen(false)} transparent visible={customWhen}>
+        <Pressable onPress={() => setCustomWhen(false)} style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <Pressable style={[styles.sheet, styles.tallSheet]}>
+            <Text style={styles.sheetTitle}>Schedule message</Text>
+            <Text style={styles.sheetHint}>Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.dayStrip}>
+              {upcomingDays().map((day, index) => (
+                <Pressable key={day.toDateString()} onPress={() => setPickDay(index)} style={[styles.dayChip, pickDay === index && styles.dayChipOn]}>
+                  <Text style={[styles.dayChipText, pickDay === index && styles.dayChipTextOn]}>{dayChipLabel(day, index)}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+            <ScrollView style={styles.slotList}>
+              {slotsFor(upcomingDays()[pickDay]).map((slot) => (
+                <Pressable
+                  key={slot.getTime()}
+                  onPress={() => {
+                    setCustomWhen(false);
+                    schedule(slot);
+                  }}
+                  style={styles.action}
+                >
+                  <Text style={styles.actionText}>{slot.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Text>
+                </Pressable>
+              ))}
+              {slotsFor(upcomingDays()[pickDay]).length === 0 && <Text style={styles.sheetHint}>No time left today. Pick another day.</Text>}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Day chip menu: Today, Yesterday, Last week, Last month, The very beginning, a date */}
+      <Modal animationType="fade" onRequestClose={() => setDayMenu(false)} transparent visible={dayMenu}>
+        <Pressable onPress={() => setDayMenu(false)} style={styles.backdrop}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>Jump to…</Text>
+            {(
+              [
+                ['Today', () => new Date()],
+                ['Yesterday', () => new Date(Date.now() - 86400000)],
+                ['Last week', () => new Date(Date.now() - 7 * 86400000)],
+                ['Last month', () => new Date(new Date().setMonth(new Date().getMonth() - 1))],
+              ] as [string, () => Date][]
+            ).map(([label, when]) => (
+              <Pressable key={label} accessibilityRole="button" onPress={() => jumpTo(when())} style={styles.action}>
+                <Text style={styles.actionText}>{label}</Text>
+              </Pressable>
+            ))}
+            <Pressable accessibilityRole="button" onPress={() => jumpTo('beginning')} style={styles.action}>
+              <Text style={styles.actionText}>The very beginning</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setDayMenu(false);
+                setDateText('');
+                setDatePrompt(true);
+              }}
+              style={styles.action}
+            >
+              <Text style={styles.actionText}>Jump to a specific date</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+
+      <Modal animationType="fade" onRequestClose={() => setDatePrompt(false)} transparent visible={datePrompt}>
+        <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>Jump to a specific date</Text>
+            <TextInput
+              accessibilityLabel="Date"
+              autoFocus
+              keyboardType="numbers-and-punctuation"
+              maxLength={10}
+              onChangeText={setDateText}
+              placeholder="YYYY-MM-DD"
+              placeholderTextColor={colors.muted}
+              style={styles.pollInput}
+              value={dateText}
+            />
+            <View style={styles.sheetActions}>
+              <Pressable onPress={() => setDatePrompt(false)} style={styles.sheetButton}>
+                <Text style={styles.sheetButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const picked = /^\d{4}-\d{2}-\d{2}$/.test(dateText) ? new Date(`${dateText}T00:00:00`) : null;
+
+                  if (!picked || Number.isNaN(picked.getTime())) {
+                    setError('Use the format YYYY-MM-DD, like 2026-11-23.');
+                    return;
+                  }
+
+                  jumpTo(picked > new Date() ? new Date() : picked);
+                }}
+                style={styles.sheetButton}
+              >
+                <Text style={[styles.sheetButtonText, { color: colors.accent }]}>Jump</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {jumping && <Text style={styles.infoText}>Loading older messages…</Text>}
+
+      {/* Link: inserts <url|text> */}
+      <Modal animationType="fade" onRequestClose={() => setLinkOpen(false)} transparent visible={linkOpen}>
+        <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>Add link</Text>
+            <TextInput
+              accessibilityLabel="Link text"
+              onChangeText={setLinkText}
+              placeholder="Text to show"
+              placeholderTextColor={colors.muted}
+              style={styles.pollInput}
+              value={linkText}
+            />
+            <TextInput
+              accessibilityLabel="Link address"
+              autoCapitalize="none"
+              autoFocus
+              keyboardType="url"
+              onChangeText={(text) => {
+                setLinkUrl(text);
+                setLinkError(null);
+              }}
+              placeholder="https://…"
+              placeholderTextColor={colors.muted}
+              style={styles.pollInput}
+              value={linkUrl}
+            />
+            {!!linkError && <Text style={{ color: colors.danger, marginTop: 6 }}>{linkError}</Text>}
+            <View style={styles.sheetActions}>
+              <Pressable
+                onPress={() => {
+                  setLinkOpen(false);
+                  setLinkError(null);
+                }}
+                style={styles.sheetButton}
+              >
+                <Text style={styles.sheetButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={insertLink} style={styles.sheetButton}>
+                <Text style={[styles.sheetButtonText, { color: colors.accent }]}>Add</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* New poll */}
+      <Modal animationType="fade" onRequestClose={() => setPollOpen(false)} transparent visible={pollOpen}>
+        <View style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <View style={[styles.sheet, styles.tallSheet]}>
+            <Text style={styles.sheetTitle}>New poll</Text>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              <TextInput
+                accessibilityLabel="Poll question"
+                maxLength={300}
+                onChangeText={(text) => {
+                  setPollQuestion(text);
+                  setPollError(null);
+                }}
+                placeholder="Ask a question"
+                placeholderTextColor={colors.muted}
+                style={styles.pollInput}
+                value={pollQuestion}
+              />
+              {pollOptions.map((option, index) => (
+                <View key={index} style={styles.pollRow}>
+                  <TextInput
+                    accessibilityLabel={`Option ${index + 1}`}
+                    maxLength={150}
+                    onChangeText={(text) => setPollOptions((current) => current.map((item, i) => (i === index ? text : item)))}
+                    placeholder={`Option ${index + 1}`}
+                    placeholderTextColor={colors.muted}
+                    style={[styles.pollInput, styles.pollGrow]}
+                    value={option}
+                  />
+                  {pollOptions.length > 2 && (
+                    <Pressable
+                      accessibilityLabel={`Remove option ${index + 1}`}
+                      onPress={() => setPollOptions((current) => current.filter((_, i) => i !== index))}
+                    >
+                      <Ionicons name="close-circle" size={22} color={colors.muted} />
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+              {pollOptions.length < 10 && (
+                <Pressable accessibilityRole="button" onPress={() => setPollOptions((current) => [...current, ''])}>
+                  <Text style={styles.link}>+ Add an option</Text>
+                </Pressable>
+              )}
+              <View style={styles.pollSwitch}>
+                <Text style={styles.actionText}>Allow multiple choices</Text>
+                <Switch
+                  onValueChange={setPollMultiple}
+                  thumbColor="#ffffff"
+                  trackColor={{ false: colors.line, true: colors.accent }}
+                  value={pollMultiple}
+                />
+              </View>
+            </ScrollView>
+            {!!pollError && <Text style={{ color: colors.danger, marginTop: 6 }}>{pollError}</Text>}
+            <View style={styles.sheetActions}>
+              <Pressable
+                onPress={() => {
+                  setPollOpen(false);
+                  setPollError(null);
+                }}
+                style={styles.sheetButton}
+              >
+                <Text style={styles.sheetButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={createPoll} style={styles.sheetButton}>
+                <Text style={[styles.sheetButtonText, { color: colors.accent }]}>Create poll</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* GIFs (only when the server has a Tenor key) */}
+      <Modal animationType="slide" onRequestClose={() => setGifOpen(false)} transparent visible={gifOpen}>
+        <Pressable onPress={() => setGifOpen(false)} style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
+          <Pressable style={[styles.sheet, styles.tallSheet]}>
+            <TextInput
+              accessibilityLabel="Search GIFs"
+              autoCapitalize="none"
+              maxLength={50}
+              onChangeText={setGifTerm}
+              placeholder="Search GIFs"
+              placeholderTextColor={colors.muted}
+              style={styles.pollInput}
+              value={gifTerm}
+            />
+            <FlatList
+              data={gifs}
+              keyExtractor={(item) => item.id}
+              ListEmptyComponent={<Text style={styles.sheetHint}>{gifError ?? 'No GIFs found.'}</Text>}
+              numColumns={2}
+              renderItem={({ item }) => (
+                <Pressable
+                  accessibilityLabel={item.title}
+                  onPress={() => sendGif(item.url)}
+                  style={styles.gifCell}
+                >
+                  <Image source={{ uri: item.preview }} style={styles.gifImage} />
+                </Pressable>
+              )}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      {/* Remind me about this message */}
+      <Modal animationType="fade" onRequestClose={() => setRemindFor(null)} transparent visible={remindFor !== null}>
+        <Pressable onPress={() => setRemindFor(null)} style={styles.backdrop}>
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>Remind me about this</Text>
+            {REMINDERS.map(([label, at]) => (
+              <Pressable
+                key={label}
+                onPress={async () => {
+                  const target = remindFor;
+                  setRemindFor(null);
+                  if (!target) return;
+
+                  try {
+                    await api(`/w/${slug}/c/${channelId}/messages/${target.id}/remind`, 'POST', { remind_at: at().toISOString() });
+                    setNotice(`Reminder set: ${label.toLowerCase()}.`);
+                  } catch (e) {
+                    setError((e as Error).message);
+                  }
+                }}
+                style={styles.action}
+              >
+                <Ionicons name="alarm-outline" size={20} color={colors.textSecondary} />
+                <Text style={styles.actionText}>{label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
+
+      {/* Delete: show what is about to go, then ask */}
+      <Modal animationType="fade" onRequestClose={() => setConfirmDelete(null)} transparent visible={confirmDelete !== null}>
+        <Pressable onPress={() => setConfirmDelete(null)} style={styles.backdrop}>
+          <Pressable style={styles.sheet}>
+            <Text style={styles.sheetTitle}>Delete message</Text>
+            <Text style={styles.sheetHint}>Are you sure you want to delete this message? This cannot be undone.</Text>
+            {confirmDelete && (
+              <View style={styles.previewBox}>
+                <Avatar user={confirmDelete.user} size={32} />
+                <View style={styles.previewBody}>
+                  <Text style={styles.author}>
+                    {personName(confirmDelete.user)} <Text style={styles.time}>{time(confirmDelete.created_at)}</Text>
+                  </Text>
+                  {!!confirmDelete.body && <RichText text={confirmDelete.body} />}
+                  {confirmDelete.attachments.map((file) => (
+                    <Text key={file.id} style={styles.previewFile}>
+                      {file.is_image ? '🖼 ' : '📎 '}
+                      {file.name}
+                    </Text>
+                  ))}
+                </View>
+              </View>
+            )}
+            <View style={styles.sheetActions}>
+              <Pressable onPress={() => setConfirmDelete(null)} style={styles.sheetButton}>
+                <Text style={styles.sheetButtonText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const target = confirmDelete;
+                  setConfirmDelete(null);
+                  if (target) remove(target);
+                }}
+                style={styles.sheetButton}
+              >
+                <Text style={[styles.sheetButtonText, { color: colors.danger }]}>Delete</Text>
+              </Pressable>
+            </View>
+          </Pressable>
         </Pressable>
       </Modal>
     </KeyboardAvoidingView>
   );
 }
 
-const createStyles = (colors: ThemeColors) =>
+const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, compact = false, bottomInset = 0) =>
   StyleSheet.create({
     screen: { backgroundColor: colors.messageBg, flex: 1 },
     headerLinks: { alignItems: 'center', flexDirection: 'row', gap: 16 },
@@ -1206,9 +2421,16 @@ const createStyles = (colors: ThemeColors) =>
     },
 
     // A message opens a block; a grouped one tucks under it with no avatar or name.
-    message: { backgroundColor: colors.messageBg, flexDirection: 'row', gap: AVATAR_GAP, paddingHorizontal: 16, paddingTop: 8, paddingBottom: 2 },
+    message: {
+      backgroundColor: colors.messageBg,
+      flexDirection: 'row',
+      gap: AVATAR_GAP,
+      paddingHorizontal: 16,
+      paddingTop: compact ? 3 : 8,
+      paddingBottom: compact ? 0 : 2,
+    },
     messageGrouped: { paddingTop: 1 },
-    avatarSpacer: { width: AVATAR_SIZE },
+    avatarSpacer: { width: avatarSize },
     messageBody: { flex: 1, minWidth: 0 },
     meta: { alignItems: 'baseline', flexDirection: 'row', gap: 6 },
     author: { color: colors.text, fontSize: 15, fontWeight: '900' },
@@ -1223,6 +2445,64 @@ const createStyles = (colors: ThemeColors) =>
     },
     time: { color: colors.muted, fontSize: 12 },
     removed: { color: colors.muted, fontStyle: 'italic' },
+    tallSheet: { maxHeight: '75%' },
+    infoBar: { backgroundColor: colors.soft, paddingHorizontal: 16, paddingVertical: 8 },
+    infoText: { color: colors.textSecondary, fontSize: 13 },
+    localTime: { color: colors.muted, fontSize: 12, paddingHorizontal: 16, paddingVertical: 4 },
+    headingChip: { backgroundColor: colors.inputBg, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6 },
+    headingChipText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+    pollInput: { backgroundColor: colors.inputBg, borderColor: colors.line, borderRadius: 8, borderWidth: 1, color: colors.text, fontSize: 16, marginBottom: 8, padding: 10 },
+    pollRow: { alignItems: 'center', flexDirection: 'row', gap: 8 },
+    pollGrow: { flex: 1 },
+    pollSwitch: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginTop: 12 },
+    gifCell: { flex: 1, padding: 3 },
+    gifImage: { backgroundColor: colors.inputBg, borderRadius: 8, height: 110, width: '100%' },
+    gifMessage: { borderRadius: 8, height: 180, marginTop: 4, width: 240 },
+    sheetActions: { flexDirection: 'row', gap: 8, justifyContent: 'flex-end', marginTop: 12 },
+    sheetButton: { paddingHorizontal: 14, paddingVertical: 8 },
+    sheetButtonText: { color: colors.text, fontSize: 16, fontWeight: '600' },
+    sheetHint: { color: colors.textSecondary, fontSize: 13, marginBottom: 8 },
+    recordingTitle: { alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'center', marginBottom: 14 },
+    recordingHint: { marginBottom: 0, marginTop: 12, textAlign: 'center' },
+    dayStrip: { flexGrow: 0, marginBottom: 8 },
+    dayChip: { backgroundColor: colors.inputBg, borderRadius: 16, marginRight: 8, paddingHorizontal: 14, paddingVertical: 8 },
+    dayChipOn: { backgroundColor: colors.action },
+    dayChipText: { color: colors.text, fontSize: 14, fontWeight: '600' },
+    dayChipTextOn: { color: '#ffffff' },
+    slotList: { flexGrow: 0 },
+    previewBox: { backgroundColor: colors.inputBg, borderRadius: 10, flexDirection: 'row', gap: 10, marginVertical: 8, padding: 10 },
+    previewBody: { flex: 1, minWidth: 0 },
+    previewFile: { color: colors.textSecondary, fontSize: 13, marginTop: 2 },
+    messagePinned: { backgroundColor: colors.soft },
+    messageHighlight: { backgroundColor: colors.hoverBg },
+    dayButton: { alignItems: 'center', flexDirection: 'row', gap: 4 },
+    alsoHeader: { color: colors.muted, fontSize: 12, marginBottom: 2 },
+    eventRow: { paddingHorizontal: 16, paddingVertical: 6 },
+    buzzRow: { paddingHorizontal: 16, paddingVertical: 4 },
+    eventText: { color: colors.muted, fontSize: 13, textAlign: 'center' },
+    huddleCard: { backgroundColor: colors.cardBg, borderColor: colors.line, borderRadius: 8, borderWidth: 1, marginTop: 2, padding: 10 },
+    huddleTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
+    huddleText: { color: colors.text, fontSize: 14, marginTop: 2 },
+    huddleJoin: { alignSelf: 'flex-start', backgroundColor: colors.online, borderRadius: 8, marginTop: 8, paddingHorizontal: 16, paddingVertical: 6 },
+    huddleJoinText: { color: '#ffffff', fontWeight: '700' },
+    poll: { backgroundColor: colors.cardBg, borderColor: colors.line, borderRadius: 8, borderWidth: 1, gap: 6, marginTop: 4, padding: 10 },
+    pollQuestion: { color: colors.text, fontSize: 15, fontWeight: '700' },
+    pollOption: {
+      alignItems: 'center',
+      borderColor: colors.line,
+      borderRadius: 8,
+      borderWidth: 1,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      padding: 10,
+    },
+    pollMine: { borderColor: colors.accent, borderWidth: 2 },
+    pollOptionText: { color: colors.text, flex: 1, fontSize: 14 },
+    pollCount: { color: colors.muted, fontSize: 12, marginLeft: 8 },
+    pollMeta: { color: colors.muted, fontSize: 12 },
+    fileHint: { color: colors.muted, fontSize: 12 },
+    alsoRow: { alignItems: 'center', flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 6 },
+    alsoText: { color: colors.textSecondary, fontSize: 13 },
     pinnedRow: { alignItems: 'center', flexDirection: 'row', gap: 4, marginBottom: 2 },
     pinned: { color: colors.muted, fontSize: 12, fontWeight: '600' },
 
@@ -1415,7 +2695,7 @@ const createStyles = (colors: ThemeColors) =>
     slashText: { color: colors.textSecondary, fontSize: 15, fontWeight: '700' },
 
     backdrop: { backgroundColor: 'rgba(0,0,0,0.45)', flex: 1, justifyContent: 'flex-end' },
-    sheet: { backgroundColor: colors.dark, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, paddingBottom: 28 },
+    sheet: { backgroundColor: colors.dark, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, paddingBottom: 28 + bottomInset },
     sheetTitle: { color: colors.text, fontSize: 16, fontWeight: '800', marginBottom: 6 },
     emojiRow: {
       alignItems: 'center',

@@ -10,13 +10,28 @@ import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 
+// The server answers with a plain list: { id, type, read, message, channel_label }.
 interface ActivityItem {
   id: number;
-  type: 'mention' | 'reaction' | 'thread' | 'dm';
+  type: 'mention' | 'reply' | 'keyword';
+  read: boolean;
   message: Message;
-  channel_id: number;
-  channel_name: string;
+  channel_label: string;
 }
+
+type Filter = 'all' | 'mention' | 'reply';
+
+const FILTERS: [Filter, string][] = [
+  ['all', 'All'],
+  ['mention', 'Mentions'],
+  ['reply', 'Threads'],
+];
+
+const VERB: Record<ActivityItem['type'], string> = {
+  mention: 'mentioned you in',
+  reply: 'replied in',
+  keyword: 'keyword in',
+};
 
 export default function ActivityTab({ slug }: { slug: string }) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStack>>();
@@ -25,12 +40,16 @@ export default function ActivityTab({ slug }: { slug: string }) {
 
   const [activities, setActivities] = useState<ActivityItem[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [filter, setFilter] = useState<Filter>('all');
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const visible = filter === 'all' ? activities : activities.filter((item) => item.type === filter);
 
   const load = useCallback(async () => {
     try {
-      const data = await api<{ activities: ActivityItem[] }>(`/w/${slug}/activity`);
-      setActivities(data.activities || []);
+      const data = await api<ActivityItem[]>(`/w/${slug}/activity`);
+      setActivities(Array.isArray(data) ? data : []);
+      // Looking at the list counts as reading it, the same as the Catch up screen.
+      api(`/w/${slug}/activity/read`, 'POST').catch(() => {});
     } catch {
       // Show empty state
       setActivities([]);
@@ -57,9 +76,11 @@ export default function ActivityTab({ slug }: { slug: string }) {
       <WorkspaceHeader style={[styles.header, { paddingTop: insets.top + 16 }]}>
         <Text style={styles.title}>Activity</Text>
         <View style={styles.tabs}>
-          <Text style={[styles.tab, styles.tabActive]}>All</Text>
-          <Text style={styles.tab}>Mentions</Text>
-          <Text style={styles.tab}>Threads</Text>
+          {FILTERS.map(([value, label]) => (
+            <Pressable key={value} accessibilityRole="tab" onPress={() => setFilter(value)}>
+              <Text style={[styles.tab, filter === value && styles.tabActive]}>{label}</Text>
+            </Pressable>
+          ))}
         </View>
       </WorkspaceHeader>
 
@@ -73,7 +94,7 @@ export default function ActivityTab({ slug }: { slug: string }) {
           }} tintColor={colors.text} />
         }
       >
-        {activities.length === 0 ? (
+        {visible.length === 0 ? (
           <View style={styles.emptyState}>
             <Ionicons name="notifications-outline" size={44} color={colors.muted} style={styles.emptyIcon} />
             <Text style={styles.emptyTitle}>You're all caught up!</Text>
@@ -82,14 +103,14 @@ export default function ActivityTab({ slug }: { slug: string }) {
             </Text>
           </View>
         ) : (
-          activities.map((activity) => (
+          visible.map((activity) => (
             <Pressable
               key={activity.id}
               style={styles.activityRow}
               onPress={() => navigation.navigate('Chat', {
                 slug,
-                channelId: activity.channel_id,
-                title: activity.channel_name,
+                channelId: activity.message.channel_id,
+                title: activity.channel_label,
                 parentId: activity.message.parent_id ?? undefined,
               })}
             >
@@ -97,7 +118,7 @@ export default function ActivityTab({ slug }: { slug: string }) {
               <View style={styles.activityContent}>
                 <View style={styles.activityHeader}>
                   <Text style={styles.activityUser}>{activity.message.user.name}</Text>
-                  <Text style={styles.activityChannel}>in #{activity.channel_name}</Text>
+                  <Text style={styles.activityChannel}>{VERB[activity.type] ?? 'in'} {activity.channel_label}</Text>
                   <Text style={styles.activityTime}>{formatTime(activity.message.created_at)}</Text>
                 </View>
                 <Text style={styles.activityBody} numberOfLines={2}>

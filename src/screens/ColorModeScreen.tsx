@@ -164,7 +164,7 @@ const previewStyles = StyleSheet.create({
   },
 });
 
-export default function ColorModeScreen({ navigation }: NativeStackScreenProps<RootStack, 'ColorMode'>) {
+export default function ColorModeScreen(_props: NativeStackScreenProps<RootStack, 'ColorMode'>) {
   const { colors, colorMode, setColorMode, increaseContrast, setIncreaseContrast } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -217,7 +217,7 @@ export default function ColorModeScreen({ navigation }: NativeStackScreenProps<R
       </View>
 
       <Text style={styles.hint}>
-        Choose how Ping Chat appears to you. Select a single theme, or sync with your system settings.
+        Choose how Ping Slack appears to you. Select a single theme, or sync with your system settings.
       </Text>
     </ScrollView>
   );

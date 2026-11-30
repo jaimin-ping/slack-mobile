@@ -12,7 +12,10 @@ export const huddleSupported = Boolean(webrtc);
 
 export const getMedia = (constraints: object): Promise<Stream> => webrtc.mediaDevices.getUserMedia(constraints);
 
-export const createPeer = (iceServers: { urls: string }[]): Peer => new webrtc.RTCPeerConnection({ iceServers });
+/** `iceServers` comes from the server (STUN and TURN, with credentials), exactly as the web app uses it. */
+/** Android shows the system "start recording or casting" prompt; iOS needs a broadcast extension and reports an error. */
+export const getScreen = (): Promise<Stream> => webrtc.mediaDevices.getDisplayMedia({ video: true });
+export const createPeer = (iceServers: object[]): Peer => new webrtc.RTCPeerConnection({ iceServers });
 
 export const streamOf = (track: Track): Stream => new webrtc.MediaStream([track]);
 

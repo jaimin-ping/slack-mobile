@@ -1,8 +1,36 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Image, ImageStyle, Linking, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { Image, ImageStyle, Keyboard, Linking, StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { fileSource, getSession, User } from './api';
 import { ThemeColors, useTheme } from './theme';
-import { getExtras, mentionNames } from './workspaceData';
+import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { EMOJI_SHORTCODES } from './emojiShortcodes';
+import { RootStack } from './navigation';
+import { currentSlug, findChannelByName, getExtras, getMembers, mentionNames } from './workspaceData';
+
+/**
+ * How tall the on-screen keyboard is right now (0 when closed). A dialog is its own window, so Android does not
+ * lift it above the keyboard by itself: give its backdrop this much bottom padding and the buttons stay reachable.
+ */
+export function useKeyboardHeight(): number {
+  const [height, setHeight] = useState(0);
+  // A dialog's window runs down behind the system navigation bar, and the keyboard sits above that bar, so the
+  // keyboard's own height is short by exactly the bar's height.
+  const navBar = useSafeAreaInsets().bottom;
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (event) => setHeight(event.endCoordinates.height));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setHeight(0));
+
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  return height > 0 ? height + navBar : 0;
+}
 
 // Re-export theme utilities
 export { useTheme, ThemeProvider, defaultColors, lightTheme, darkTheme, trueDarkTheme } from './theme';
@@ -112,61 +140,142 @@ export function AuthImage({
   return <Image source={{ uri: imageUri }} style={style} />;
 }
 
+// Order matters: **bold**, __underline__, _italic_, ~strike~, `code`, <url|label>, then a bare url.
 const INLINE =
-  /(?<![\w*])\*([^*\n]+)\*(?![\w*])|(?<![\w_])__([^_\n]+)__(?![\w_])|(?<![\w_])_([^_\n]+)_(?![\w_])|(?<![\w~])~([^~\n]+)~(?![\w~])|`([^`\n]+)`|(https?:\/\/[^\s<>]+)/g;
+  /(?<![\w*])\*([^*\n]+)\*(?![\w*])|(?<![\w_])__([^_\n]+)__(?![\w_])|(?<![\w_])_([^_\n]+)_(?![\w_])|(?<![\w~])~([^~\n]+)~(?![\w~])|`([^`\n]+)`|<(https?:\/\/[^|>\s]+)\|([^>\n]+)>|(https?:\/\/[^\s<>]+)/g;
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Highlights @mentions and swaps :name: for the workspace's custom emoji. */
-function decorate(text: string, key: string, styles: RichStyles): React.ReactNode[] {
+/**
+ * Highlights @mentions, turns #channel names into links, and swaps :name: for an emoji: the workspace's
+ * own custom emoji first, then the standard shortcodes. Unknown names and shortcodes stay as typed.
+ */
+function decorate(
+  text: string,
+  key: string,
+  styles: RichStyles,
+  openChannel: (channel: { id: number; slug: string; title: string }) => void,
+): React.ReactNode[] {
   const names = mentionNames().sort((a, b) => b.length - a.length).map(escapeRegex);
   const emojis = new Map(getExtras().emojis.map((emoji) => [emoji.name, emoji.url]));
-  const pattern = new RegExp(`((?<![\\w@])@(?:${names.join('|')})(?!\\w)|:[a-z0-9_-]{2,32}:)`, 'g');
+  const pattern = new RegExp(
+    `((?<![\\w@])@(?:${names.join('|')})(?!\\w)|(?<![\\w#&])#[a-z0-9][a-z0-9_-]*|:[a-z0-9_+-]{1,32}:)`,
+    'g',
+  );
 
   return text.split(pattern).map((part, index) => {
     const id = `${key}-d${index}`;
-    const url = part.startsWith(':') ? emojis.get(part.slice(1, -1)) : undefined;
 
-    if (url) return <Image key={id} source={fileSource(url)} style={styles.customEmoji} />;
-    if (part.startsWith('@') && index % 2 === 1) return <Text key={id} style={styles.mention}>{part}</Text>;
+    // Odd parts are the matches; even parts are the plain text between them.
+    if (index % 2 === 0) return part;
 
-    return part;
+    if (part.startsWith(':')) {
+      const name = part.slice(1, -1);
+      const url = emojis.get(name);
+
+      if (url) return <Image key={id} source={fileSource(url)} style={styles.customEmoji} />;
+
+      return EMOJI_SHORTCODES[name] ?? part;
+    }
+
+    if (part.startsWith('#')) {
+      const found = findChannelByName(part.slice(1));
+
+      return found ? (
+        <Text key={id} onPress={() => openChannel({ id: found.id, slug: found.meta.slug, title: found.meta.title })} style={styles.channelLink}>
+          {part}
+        </Text>
+      ) : (
+        part
+      );
+    }
+
+    return (
+      <Text key={id} onPress={() => openPerson.current?.(part.slice(1))} style={styles.mention}>
+        {part}
+      </Text>
+    );
   });
 }
 
-function inline(text: string, key: string, styles: RichStyles): React.ReactNode[] {
+/** RichText points this at the screen's navigation, so tapping an @mention opens that person's profile. */
+const openPerson: { current: ((name: string) => void) | null } = { current: null };
+
+function inline(
+  text: string,
+  key: string,
+  styles: RichStyles,
+  openChannel: (channel: { id: number; slug: string; title: string }) => void,
+): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let last = 0;
 
   for (const match of text.matchAll(INLINE)) {
-    const [whole, bold, underline, italic, strike, code, url] = match;
+    const [whole, bold, underline, italic, strike, code, labelUrl, label, url] = match;
     const at = match.index;
     const id = `${key}-${at}`;
 
-    parts.push(...decorate(text.slice(last, at), `${key}-${at}`, styles));
+    parts.push(...decorate(text.slice(last, at), `${key}-${at}`, styles, openChannel));
     last = at + whole.length;
 
-    if (bold) parts.push(<Text key={id} style={styles.bold}>{inline(bold, id, styles)}</Text>);
-    else if (underline) parts.push(<Text key={id} style={styles.underline}>{inline(underline, id, styles)}</Text>);
-    else if (italic) parts.push(<Text key={id} style={styles.italic}>{inline(italic, id, styles)}</Text>);
-    else if (strike) parts.push(<Text key={id} style={styles.strike}>{inline(strike, id, styles)}</Text>);
+    if (bold) parts.push(<Text key={id} style={styles.bold}>{inline(bold, id, styles, openChannel)}</Text>);
+    else if (underline) parts.push(<Text key={id} style={styles.underline}>{inline(underline, id, styles, openChannel)}</Text>);
+    else if (italic) parts.push(<Text key={id} style={styles.italic}>{inline(italic, id, styles, openChannel)}</Text>);
+    else if (strike) parts.push(<Text key={id} style={styles.strike}>{inline(strike, id, styles, openChannel)}</Text>);
     else if (code) parts.push(<Text key={id} style={styles.code}>{code}</Text>);
+    else if (labelUrl) parts.push(<Text key={id} style={styles.link} onPress={() => Linking.openURL(labelUrl)}>{label}</Text>);
     else parts.push(<Text key={id} style={styles.link} onPress={() => Linking.openURL(url)}>{url}</Text>);
   }
 
-  parts.push(...decorate(text.slice(last), `${key}-end`, styles));
+  parts.push(...decorate(text.slice(last), `${key}-end`, styles, openChannel));
 
   return parts;
 }
+
+// A line that starts with "# ", "## " or "### " is a big, medium or small heading. "#general" (no space) is a channel.
+const HEADING = /^(#{1,3}) (.+)$/;
 
 /** Shows the same text marks as the web app. Quote and list lines keep their plain markers. */
 export function RichText({ text }: { text: string }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createRichStyles(colors), [colors]);
+  const navigation = useNavigation<NativeStackNavigationProp<RootStack>>();
 
-  return <Text style={styles.body}>{inline(text, 'x', styles)}</Text>;
+  const openChannel = (channel: { id: number; slug: string; title: string }) =>
+    navigation.navigate('Chat', { slug: channel.slug, channelId: channel.id, title: channel.title });
+
+  openPerson.current = (name) => {
+    const person = getMembers().find((member) => member.name === name);
+    const slug = currentSlug();
+
+    if (person && slug) navigation.navigate('UserProfile', { slug, userId: person.id });
+  };
+
+  const lines = text.split('\n');
+
+  return (
+    <Text style={styles.body}>
+      {lines.map((line, index) => {
+        const heading = HEADING.exec(line);
+        const key = `x${index}`;
+        const content = heading ? (
+          <Text key={key} style={heading[1].length === 1 ? styles.h1 : heading[1].length === 2 ? styles.h2 : styles.h3}>
+            {inline(heading[2], key, styles, openChannel)}
+          </Text>
+        ) : (
+          inline(line, key, styles, openChannel)
+        );
+
+        return (
+          <Text key={key}>
+            {content}
+            {index < lines.length - 1 ? '\n' : ''}
+          </Text>
+        );
+      })}
+    </Text>
+  );
 }
-
 export const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -192,5 +301,9 @@ const createRichStyles = (colors: ThemeColors) =>
     },
     link: { color: colors.accent },
     mention: { backgroundColor: colors.hoverBg, color: colors.accent, fontWeight: '600' },
+    channelLink: { color: colors.accent, fontWeight: '600' },
+    h1: { fontSize: 22, fontWeight: '700', lineHeight: 28 },
+    h2: { fontSize: 19, fontWeight: '700', lineHeight: 25 },
+    h3: { fontSize: 16, fontWeight: '700', lineHeight: 22 },
     customEmoji: { height: 20, width: 20 },
   });

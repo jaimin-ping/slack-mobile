@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../api';
+import { CHANNEL_NAME_MAX, formatChannelName } from '../channelName';
 import { RootStack } from '../navigation';
 import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -57,10 +58,6 @@ export default function CreateChannelScreen({
   };
 
   // Convert input to lowercase and replace spaces with hyphens
-  const formatChannelName = (text: string) => {
-    return text.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-_]/g, '');
-  };
-
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -100,6 +97,7 @@ export default function CreateChannelScreen({
             autoCapitalize="none"
             autoCorrect={false}
             autoFocus
+            maxLength={CHANNEL_NAME_MAX}
           />
         </View>
 

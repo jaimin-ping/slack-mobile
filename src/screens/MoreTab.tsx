@@ -1,11 +1,11 @@
 import WorkspaceHeader from '../WorkspaceHeader';
 import Ionicons, { IoniconsIconName } from '../Ionicons';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { getSession } from '../api';
+import { api, getSession, User } from '../api';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -15,18 +15,48 @@ export default function MoreTab({ slug }: { slug: string }) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const me = getSession()?.user;
+  const [away, setAway] = useState(false);
+  const [role, setRole] = useState<NonNullable<User['role']>>('member');
+  const isAdmin = role === 'owner' || role === 'admin';
+
+  // The saved session does not know whether I am away, so ask the workspace list.
+  useFocusEffect(
+    useCallback(() => {
+      api<{ members: User[] }>(`/w/${slug}`)
+        .then((data) => {
+          const mine = data.members.find((member) => member.id === me?.id);
+          setAway(!!mine?.is_away);
+          setRole(mine?.role ?? 'member');
+        })
+        .catch(() => {});
+    }, [slug, me?.id]),
+  );
 
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const menuItems: { icon: IoniconsIconName; label: string; screen: string }[] = [
+    { icon: 'mail-unread-outline', label: 'All unreads', screen: 'Unreads' },
     { icon: 'chatbubbles-outline', label: 'Threads', screen: 'Threads' },
     { icon: 'download-outline', label: 'Catch up', screen: 'Activity' },
     { icon: 'bookmark-outline', label: 'Saved items', screen: 'Saved' },
+    { icon: 'checkmark-circle-outline', label: 'To-dos', screen: 'Todos' },
     { icon: 'folder-outline', label: 'Files', screen: 'Files' },
     { icon: 'create-outline', label: 'Drafts', screen: 'Drafts' },
     { icon: 'time-outline', label: 'Scheduled', screen: 'Scheduled' },
-    { icon: 'grid-outline', label: 'Browse channels', screen: 'Browse' },
+    // Guests cannot browse channels.
+    ...(role === 'guest' ? [] : [{ icon: 'grid-outline' as IoniconsIconName, label: 'Browse channels', screen: 'Browse' }]),
+    ...(isAdmin
+      ? [
+          { icon: 'person-add-outline' as IoniconsIconName, label: 'Invite people', screen: 'Invites' },
+          { icon: 'business-outline' as IoniconsIconName, label: 'Workspace settings', screen: 'WorkspaceSettings' },
+        ]
+      : []),
   ];
+
+  const markAllRead = () =>
+    api(`/w/${slug}/read-all`, 'POST')
+      .then(() => Alert.alert('Done', 'Everything is marked as read.'))
+      .catch((e) => Alert.alert('Error', (e as Error).message || 'Could not mark everything as read'));
 
   return (
     <View style={styles.container}>
@@ -44,8 +74,8 @@ export default function MoreTab({ slug }: { slug: string }) {
           <View style={styles.profileInfo}>
             <Text style={styles.profileName}>{me?.name || 'User'}</Text>
             <View style={styles.statusRow}>
-              <View style={[styles.statusDot, { backgroundColor: colors.online }]} />
-              <Text style={styles.statusText}>Active</Text>
+              <View style={[styles.statusDot, { backgroundColor: away ? colors.warning : colors.online }]} />
+              <Text style={styles.statusText}>{away ? 'Away' : 'Active'}</Text>
             </View>
           </View>
           <Ionicons name="chevron-forward" size={20} color={colors.muted} />
@@ -65,6 +95,11 @@ export default function MoreTab({ slug }: { slug: string }) {
           </Pressable>
         ))}
 
+        <Pressable style={styles.menuRow} onPress={markAllRead}>
+          <Ionicons name="checkmark-done-outline" size={22} color={colors.textSecondary} style={styles.menuIcon} />
+          <Text style={styles.menuLabel}>Mark all as read</Text>
+        </Pressable>
+
         <View style={styles.divider} />
 
         {/* Settings Section */}
@@ -74,11 +109,6 @@ export default function MoreTab({ slug }: { slug: string }) {
         >
           <Ionicons name="settings-outline" size={22} color={colors.textSecondary} style={styles.menuIcon} />
           <Text style={styles.menuLabel}>Preferences</Text>
-        </Pressable>
-
-        <Pressable style={styles.menuRow}>
-          <Ionicons name="help-circle-outline" size={22} color={colors.textSecondary} style={styles.menuIcon} />
-          <Text style={styles.menuLabel}>Help & feedback</Text>
         </Pressable>
 
         <View style={styles.divider} />
