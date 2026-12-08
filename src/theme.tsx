@@ -1,6 +1,14 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useMemo, ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 import { storage } from './storage';
+import { installFontScaling, setFontScale as setGlobalFontScale } from './fontScaling';
+
+installFontScaling();
+
+/** Text size is a percentage between these two, in steps of 10 (100 is the normal/default size). */
+export const FONT_SCALE_MIN = 50;
+export const FONT_SCALE_MAX = 150;
+export const FONT_SCALE_DEFAULT = 100;
 
 // Theme color interface
 export interface ThemeColors {
@@ -140,6 +148,9 @@ interface ThemeContextType {
   increaseContrast: boolean;
   setIncreaseContrast: (value: boolean) => void;
   isDark: boolean;
+  /** Text size as a percentage (100 = normal), applied to every screen's fonts. */
+  fontScalePercent: number;
+  setFontScalePercent: (percent: number) => void;
 }
 
 const ThemeContext = createContext<ThemeContextType>({
@@ -149,16 +160,20 @@ const ThemeContext = createContext<ThemeContextType>({
   increaseContrast: false,
   setIncreaseContrast: () => {},
   isDark: true,
+  fontScalePercent: FONT_SCALE_DEFAULT,
+  setFontScalePercent: () => {},
 });
 
 const THEME_STORAGE_KEY = 'ping-chat-theme-mode';
 const CONTRAST_STORAGE_KEY = 'ping-chat-contrast';
+const FONT_SCALE_STORAGE_KEY = 'ping-chat-font-scale';
 
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const systemColorScheme = useColorScheme();
   const [colorMode, setColorModeState] = useState<ColorMode>('system');
   const [increaseContrast, setIncreaseContrastState] = useState(false);
+  const [fontScalePercent, setFontScalePercentState] = useState(FONT_SCALE_DEFAULT);
   const [loaded, setLoaded] = useState(false);
 
   // Load saved preferences
@@ -167,12 +182,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       try {
         const savedMode = await storage.get(THEME_STORAGE_KEY);
         const savedContrast = await storage.get(CONTRAST_STORAGE_KEY);
+        const savedFontScale = await storage.get(FONT_SCALE_STORAGE_KEY);
 
         if (savedMode && ['system', 'light', 'dark', 'trueDark'].includes(savedMode)) {
           setColorModeState(savedMode as ColorMode);
         }
         if (savedContrast === 'true') {
           setIncreaseContrastState(true);
+        }
+        const parsedFontScale = savedFontScale ? parseInt(savedFontScale, 10) : NaN;
+        if (!isNaN(parsedFontScale) && parsedFontScale >= FONT_SCALE_MIN && parsedFontScale <= FONT_SCALE_MAX) {
+          setFontScalePercentState(parsedFontScale);
+          setGlobalFontScale(parsedFontScale / 100);
         }
       } catch {
         // Use defaults
@@ -191,6 +212,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const setIncreaseContrast = useCallback(async (value: boolean) => {
     setIncreaseContrastState(value);
     await storage.set(CONTRAST_STORAGE_KEY, String(value));
+  }, []);
+
+  const setFontScalePercent = useCallback(async (percent: number) => {
+    const clamped = Math.min(FONT_SCALE_MAX, Math.max(FONT_SCALE_MIN, Math.round(percent)));
+
+    setGlobalFontScale(clamped / 100);
+    setFontScalePercentState(clamped);
+    await storage.set(FONT_SCALE_STORAGE_KEY, String(clamped));
   }, []);
 
   // Determine actual theme based on mode and system preference
@@ -222,7 +251,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       };
     }
 
-    return baseColors;
+    // A fresh object every render (not the shared theme constant) so every screen's `useMemo(() =>
+    // createStyles(colors), [colors])` re-runs — and so re-applies the current text size — whenever
+    // this provider re-renders, including on a font-scale-only change where the colors themselves didn't move.
+    return { ...baseColors };
   };
 
   const colors = getColors();
@@ -242,6 +274,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         increaseContrast,
         setIncreaseContrast,
         isDark,
+        fontScalePercent,
+        setFontScalePercent,
       }}
     >
       {children}
@@ -251,6 +285,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
 export function useTheme() {
   return useContext(ThemeContext);
+}
+
+/**
+ * Re-provides the theme with a few colours replaced, for one part of the app (the rest keeps the theme as it is): `patch` gets the
+ * colours in use and says which ones change. Give it a function that lives outside the component, so the theme is not rebuilt.
+ */
+export function ThemeOverride({ patch, children }: { patch: (colors: ThemeColors, isDark: boolean) => Partial<ThemeColors>; children: ReactNode }) {
+  const parent = useContext(ThemeContext);
+  const value = useMemo(() => ({ ...parent, colors: { ...parent.colors, ...patch(parent.colors, parent.isDark) } }), [parent, patch]);
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 // Parse colors from API response (for workspace-specific themes)

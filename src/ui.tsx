@@ -155,6 +155,7 @@ function decorate(
   key: string,
   styles: RichStyles,
   openChannel: (channel: { id: number; slug: string; title: string }) => void,
+  onLongPress?: () => void,
 ): React.ReactNode[] {
   const names = mentionNames().sort((a, b) => b.length - a.length).map(escapeRegex);
   const emojis = new Map(getExtras().emojis.map((emoji) => [emoji.name, emoji.url]));
@@ -182,7 +183,12 @@ function decorate(
       const found = findChannelByName(part.slice(1));
 
       return found ? (
-        <Text key={id} onPress={() => openChannel({ id: found.id, slug: found.meta.slug, title: found.meta.title })} style={styles.channelLink}>
+        <Text
+          key={id}
+          onLongPress={onLongPress}
+          onPress={() => openChannel({ id: found.id, slug: found.meta.slug, title: found.meta.title })}
+          style={styles.channelLink}
+        >
           {part}
         </Text>
       ) : (
@@ -191,7 +197,7 @@ function decorate(
     }
 
     return (
-      <Text key={id} onPress={() => openPerson.current?.(part.slice(1))} style={styles.mention}>
+      <Text key={id} onLongPress={onLongPress} onPress={() => openPerson.current?.(part.slice(1))} style={styles.mention}>
         {part}
       </Text>
     );
@@ -206,6 +212,7 @@ function inline(
   key: string,
   styles: RichStyles,
   openChannel: (channel: { id: number; slug: string; title: string }) => void,
+  onLongPress?: () => void,
 ): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let last = 0;
@@ -215,19 +222,29 @@ function inline(
     const at = match.index;
     const id = `${key}-${at}`;
 
-    parts.push(...decorate(text.slice(last, at), `${key}-${at}`, styles, openChannel));
+    parts.push(...decorate(text.slice(last, at), `${key}-${at}`, styles, openChannel, onLongPress));
     last = at + whole.length;
 
-    if (bold) parts.push(<Text key={id} style={styles.bold}>{inline(bold, id, styles, openChannel)}</Text>);
-    else if (underline) parts.push(<Text key={id} style={styles.underline}>{inline(underline, id, styles, openChannel)}</Text>);
-    else if (italic) parts.push(<Text key={id} style={styles.italic}>{inline(italic, id, styles, openChannel)}</Text>);
-    else if (strike) parts.push(<Text key={id} style={styles.strike}>{inline(strike, id, styles, openChannel)}</Text>);
+    if (bold) parts.push(<Text key={id} style={styles.bold}>{inline(bold, id, styles, openChannel, onLongPress)}</Text>);
+    else if (underline) parts.push(<Text key={id} style={styles.underline}>{inline(underline, id, styles, openChannel, onLongPress)}</Text>);
+    else if (italic) parts.push(<Text key={id} style={styles.italic}>{inline(italic, id, styles, openChannel, onLongPress)}</Text>);
+    else if (strike) parts.push(<Text key={id} style={styles.strike}>{inline(strike, id, styles, openChannel, onLongPress)}</Text>);
     else if (code) parts.push(<Text key={id} style={styles.code}>{code}</Text>);
-    else if (labelUrl) parts.push(<Text key={id} style={styles.link} onPress={() => Linking.openURL(labelUrl)}>{label}</Text>);
-    else parts.push(<Text key={id} style={styles.link} onPress={() => Linking.openURL(url)}>{url}</Text>);
+    else if (labelUrl)
+      parts.push(
+        <Text key={id} onLongPress={onLongPress} onPress={() => Linking.openURL(labelUrl)} style={styles.link}>
+          {label}
+        </Text>,
+      );
+    else
+      parts.push(
+        <Text key={id} onLongPress={onLongPress} onPress={() => Linking.openURL(url)} style={styles.link}>
+          {url}
+        </Text>,
+      );
   }
 
-  parts.push(...decorate(text.slice(last), `${key}-end`, styles, openChannel));
+  parts.push(...decorate(text.slice(last), `${key}-end`, styles, openChannel, onLongPress));
 
   return parts;
 }
@@ -236,7 +253,7 @@ function inline(
 const HEADING = /^(#{1,3}) (.+)$/;
 
 /** Shows the same text marks as the web app. Quote and list lines keep their plain markers. */
-export function RichText({ text }: { text: string }) {
+export function RichText({ text, onLongPress }: { text: string; onLongPress?: () => void }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createRichStyles(colors), [colors]);
   const navigation = useNavigation<NativeStackNavigationProp<RootStack>>();
@@ -260,10 +277,10 @@ export function RichText({ text }: { text: string }) {
         const key = `x${index}`;
         const content = heading ? (
           <Text key={key} style={heading[1].length === 1 ? styles.h1 : heading[1].length === 2 ? styles.h2 : styles.h3}>
-            {inline(heading[2], key, styles, openChannel)}
+            {inline(heading[2], key, styles, openChannel, onLongPress)}
           </Text>
         ) : (
-          inline(line, key, styles, openChannel)
+          inline(line, key, styles, openChannel, onLongPress)
         );
 
         return (

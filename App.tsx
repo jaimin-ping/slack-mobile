@@ -8,20 +8,23 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StatusBar, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { loadSession, logout, onSessionEnded, Session, getLastWorkspace } from './src/api';
+import { loadSession, logout, onSessionEnded, Session, getLastWorkspace, clearLastWorkspace } from './src/api';
 import { RootStack } from './src/navigation';
-import { startUpdateWatch } from './src/appUpdate';
-import { openBuzzChat, startBuzzWatch, stopBuzzWatch } from './src/buzz';
-import BuzzHost from './src/BuzzHost';
-import { promptBuzzSetupOnce } from './src/buzzSetup';
+import { openBuzzChat, showIncomingBuzz } from './src/buzz';
+import BuzzHost, { BuzzBoundary } from './src/BuzzHost';
+import { startSessionTasks, stopSessionTasks } from './src/bootstrap';
 import { loadSoundChoices } from './src/notificationSounds';
-import { onNotificationOpened, registerForNotifications } from './src/notifications';
-import { connect, disconnect } from './src/realtime';
+import { onNotificationOpened } from './src/notifications';
 import ChatScreen from './src/screens/ChatScreen';
 import MainTabs from './src/screens/MainTabs';
 import HuddleScreen from './src/screens/HuddleScreen';
 import { ActivityScreen, SearchScreen, WorkspacesScreen } from './src/screens/ListScreens';
+import MyActivityScreen from './src/screens/MyActivityScreen';
+import CardsPreviewScreen from './src/screens/CardsPreviewScreen';
+import StillWorkingPrompt from './src/activity/StillWorkingPrompt';
+import { findPingTeam } from './src/activity/pingTeam';
 import LoginScreen from './src/screens/LoginScreen';
+import { activateParkedAccount, getParkedAccounts } from './src/accounts';
 import {
   BrowseScreen,
   CanvasScreen,
@@ -34,24 +37,31 @@ import {
   ThreadsScreen,
   TodosScreen,
 } from './src/screens/MoreScreens';
-import { InvitesScreen, WorkspaceSettingsScreen } from './src/screens/AdminScreens';
+import { CustomEmojiScreen, GroupsScreen, InvitesScreen, WorkspaceSettingsScreen } from './src/screens/AdminScreens';
 import { SearchResultsScreen, UnreadsScreen } from './src/screens/DiscoveryScreens';
 import { EditProfileScreen, UserProfileScreen } from './src/screens/PeopleScreens';
 import { ProfileScreen } from './src/screens/ProfileScreen';
-import ChannelDetailsScreen from './src/screens/ChannelDetailsScreen';
+import ChannelDetailsScreen, {
+  AddPeopleScreen,
+  ChannelMembersScreen,
+  ChannelNotificationsScreen,
+  ChannelSettingsScreen,
+  CredentialsScreen,
+  EditChannelScreen,
+} from './src/screens/ChannelDetailsScreen';
 import ChannelFilesScreen from './src/screens/ChannelFilesScreen';
 import PinsScreen from './src/screens/PinsScreen';
 import PreferencesScreen from './src/screens/PreferencesScreen';
 import ColorModeScreen from './src/screens/ColorModeScreen';
+import TextSizeScreen from './src/screens/TextSizeScreen';
 import NotificationsScreen from './src/screens/NotificationsScreen';
 import NewMessageScreen from './src/screens/NewMessageScreen';
 import CreateChannelScreen from './src/screens/CreateChannelScreen';
 import ImageViewerScreen from './src/screens/ImageViewerScreen';
 import ShareFileScreen from './src/screens/ShareFileScreen';
 import { loadDisplaySettings } from './src/displaySettings';
-import { syncTimezone } from './src/timezone';
 import IncomingHuddle from './src/IncomingHuddle';
-import { getChannelMeta } from './src/workspaceData';
+import { getChannelMeta, resetWorkspaceData } from './src/workspaceData';
 import { ThemeProvider, useTheme } from './src/ui';
 
 const Stack = createNativeStackNavigator<RootStack>();
@@ -88,17 +98,12 @@ function AppContent() {
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
   const start = async (current: Session | null) => {
+    // A different account's cached members/extras/channel titles must never bleed into this one
+    // (channel IDs are only unique within a workspace, so a stale entry could show the wrong title).
+    resetWorkspaceData();
+
     if (current) {
-      await connect().catch((error) => console.warn('Realtime could not connect', error));
-      registerForNotifications();
-      // Once, a few seconds after the app is up: explain the phone setting that lets buzzes ring with the screen off.
-      setTimeout(() => promptBuzzSetupOnce().catch(() => {}), 4000);
-      // A newer build on the server shows an "Update available" banner in the header.
-      startUpdateWatch();
-      // Buzzes (urgent full-screen alerts) arrive live; this also loads the ones still ringing or missed.
-      startBuzzWatch();
-      // Keeps "It's 4:54 PM for Name" right for the people this person talks to.
-      syncTimezone();
+      await startSessionTasks();
 
       // Check for last workspace and set initial route
       const lastWorkspace = await getLastWorkspace();
@@ -120,8 +125,20 @@ function AppContent() {
     loadSoundChoices();
     loadSession().then(start);
 
-    return onNotificationOpened(({ slug, channel_id, thread }) => {
-      if (navigation.isReady()) {
+    return onNotificationOpened(async ({ slug, channel_id, thread }) => {
+      if (!navigation.isReady()) return;
+
+      // A Ping Team push (leave, late coming, task, time fix): open that conversation.
+      if (channel_id === 0) {
+        const pingTeam = await findPingTeam(slug);
+
+        if (pingTeam) navigation.navigate('Chat', { slug, channelId: pingTeam, title: 'Ping Team', channelType: 'dm' });
+        else navigation.navigate('MyActivity', { slug });
+
+        return;
+      }
+
+      {
         navigation.navigate('Chat', {
           slug,
           channelId: channel_id,
@@ -140,25 +157,43 @@ function AppContent() {
       if (ending) return;
       ending = true;
 
-      stopBuzzWatch();
-      disconnect();
+      stopSessionTasks();
       await logout();
-      setLoginNotice(message);
-      setInitialRoute({ name: 'Workspaces' });
-      setSession(null);
+      await resumeAnotherAccountOrSignOut(message);
       ending = false;
     });
 
     return () => onSessionEnded(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /** After this account is gone (signed out or kicked off): pick up a parked one if there is one, Slack-desktop style, otherwise show sign-in. */
+  const resumeAnotherAccountOrSignOut = async (notice: string | null) => {
+    const [first] = await getParkedAccounts();
+    const resumed = first ? await activateParkedAccount(first.user.id) : null;
+
+    if (resumed) {
+      await start({ server: resumed.server, token: resumed.token, user: resumed.user });
+    } else {
+      setLoginNotice(notice);
+      setInitialRoute({ name: 'Workspaces' });
+      setSession(null);
+    }
+  };
 
   const signOut = async () => {
     setLoginNotice(null);
-    stopBuzzWatch();
-    disconnect();
+    stopSessionTasks();
     await logout();
-    setInitialRoute({ name: 'Workspaces' });
-    setSession(null);
+    await resumeAnotherAccountOrSignOut(null);
+  };
+
+  /** A second account signed in from the workspace switcher: the one that was on screen is already parked by then. */
+  const handleAccountAdded = async (newSession: Session) => {
+    stopSessionTasks();
+    await clearLastWorkspace();
+    await start(newSession);
+    if (navigation.isReady()) navigation.reset({ index: 0, routes: [{ name: 'Workspaces' }] });
   };
 
   if (!ready || !initialRoute) {
@@ -199,6 +234,9 @@ function AppContent() {
         <Stack.Screen name="Workspaces" options={{ title: 'Your workspaces' }}>
           {(props) => <WorkspacesScreen {...props} onSignOut={signOut} />}
         </Stack.Screen>
+        <Stack.Screen name="AddAccount" options={{ title: 'Add an account' }}>
+          {() => <LoginScreen onSignedIn={handleAccountAdded} />}
+        </Stack.Screen>
         <Stack.Screen
           component={MainTabs}
           name="Home"
@@ -207,6 +245,8 @@ function AppContent() {
         />
         <Stack.Screen component={ChatScreen} name="Chat" options={{ contentStyle: { paddingBottom: 0 } }} />
         <Stack.Screen component={ActivityScreen} name="Activity" />
+        <Stack.Screen component={MyActivityScreen} name="MyActivity" options={{ title: 'My Activity' }} />
+        {__DEV__ && <Stack.Screen component={CardsPreviewScreen} name="CardsPreview" options={{ title: 'Ping Team cards' }} />}
         <Stack.Screen component={SearchScreen} name="Search" options={{ title: 'Search' }} />
         <Stack.Screen component={BrowseScreen} name="Browse" options={{ title: 'Browse channels' }} />
         <Stack.Screen component={NewChannelScreen} name="NewChannel" options={{ title: 'New channel' }} />
@@ -217,6 +257,8 @@ function AppContent() {
         <Stack.Screen component={TodosScreen} name="Todos" options={{ title: 'To-dos' }} />
         <Stack.Screen component={InvitesScreen} name="Invites" options={{ title: 'Invite people' }} />
         <Stack.Screen component={WorkspaceSettingsScreen} name="WorkspaceSettings" options={{ title: 'Workspace settings' }} />
+        <Stack.Screen component={GroupsScreen} name="Groups" options={{ title: 'Groups' }} />
+        <Stack.Screen component={CustomEmojiScreen} name="CustomEmoji" options={{ title: 'Custom emoji' }} />
         <Stack.Screen component={SearchResultsScreen} name="SearchResults" options={{ title: 'Search results' }} />
         <Stack.Screen component={UnreadsScreen} name="Unreads" options={{ title: 'All unreads' }} />
         <Stack.Screen component={UserProfileScreen} name="UserProfile" options={{ title: 'Profile' }} />
@@ -228,11 +270,18 @@ function AppContent() {
         <Stack.Screen name="Profile">{() => <ProfileScreen onSignOut={signOut} />}</Stack.Screen>
         <Stack.Screen component={PreferencesScreen} name="Preferences" options={{ title: 'Preferences' }} />
         <Stack.Screen component={ColorModeScreen} name="ColorMode" options={{ title: 'Color mode' }} />
+        <Stack.Screen component={TextSizeScreen} name="TextSize" options={{ title: 'Text size' }} />
         <Stack.Screen component={NotificationsScreen} name="Notifications" options={{ title: 'Notifications' }} />
         <Stack.Screen component={ChannelDetailsScreen} name="ChannelInfo" options={{ title: 'Details' }} />
+        <Stack.Screen component={EditChannelScreen} name="EditChannelDetails" options={{ headerShown: false }} />
+        <Stack.Screen component={AddPeopleScreen} name="AddChannelPeople" options={{ headerShown: false }} />
         <Stack.Screen component={ChannelFilesScreen} name="ChannelFiles" options={{ title: 'Files & links' }} />
         <Stack.Screen component={PinsScreen} name="Pins" options={{ title: 'Pins' }} />
         <Stack.Screen component={CanvasScreen} name="Canvas" />
+        <Stack.Screen component={CredentialsScreen} name="Credentials" options={{ title: 'Credentials' }} />
+        <Stack.Screen component={ChannelSettingsScreen} name="ChannelSettings" options={{ headerShown: false }} />
+        <Stack.Screen component={ChannelNotificationsScreen} name="ChannelNotifications" options={{ headerShown: false }} />
+        <Stack.Screen component={ChannelMembersScreen} name="ChannelMembers" options={{ headerShown: false }} />
         <Stack.Screen component={ForwardScreen} name="Forward" options={{ title: 'Forward to' }} />
         <Stack.Screen
           component={ImageViewerScreen}
@@ -246,20 +295,35 @@ function AppContent() {
         />
       </Stack.Navigator>
       {/* A buzz rings over everything, so it sits after the navigator. */}
-      <BuzzHost
-        onOpenChat={async (buzz) => {
-          const chat = await openBuzzChat(buzz).catch(() => null);
+      <BuzzBoundary>
+        <BuzzHost
+          onOpenChat={async (buzz) => {
+            const chat = await openBuzzChat(buzz).catch(() => null);
 
-          if (chat && buzz.sender && navigation.isReady()) {
-            navigation.navigate('Chat', { slug: chat.slug, channelId: chat.channelId, title: buzz.sender.name, channelType: 'dm', dmUser: buzz.sender });
-          }
-        }}
-      />
+            if (chat && buzz.sender && navigation.isReady()) {
+              navigation.navigate('Chat', { slug: chat.slug, channelId: chat.channelId, title: buzz.sender.name, channelType: 'dm', dmUser: buzz.sender });
+            }
+          }}
+        />
+      </BuzzBoundary>
+      <StillWorkingPrompt />
     </NavigationContainer>
   );
 }
 
-export default function App() {
+/** Set by the phone when the app is opened by a buzz notification (BuzzActivity): the alert can show at once. */
+interface LaunchProps {
+  buzz_batch?: string;
+  buzz_title?: string;
+  buzz_body?: string;
+}
+
+export default function App(props: LaunchProps) {
+  useEffect(() => {
+    if (props.buzz_batch) showIncomingBuzz({ batch: props.buzz_batch, title: props.buzz_title, body: props.buzz_body });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <SafeAreaProvider>
       <ThemeProvider>

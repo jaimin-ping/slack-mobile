@@ -8,7 +8,7 @@ import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 
 export default function PreferencesScreen({ navigation }: NativeStackScreenProps<RootStack, 'Preferences'>) {
-  const { colors, colorMode } = useTheme();
+  const { colors, colorMode, fontScalePercent } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const colorModeLabel = {
@@ -60,6 +60,22 @@ export default function PreferencesScreen({ navigation }: NativeStackScreenProps
 
         <View style={styles.divider} />
 
+        <Pressable
+          style={styles.row}
+          onPress={() => navigation.navigate('TextSize')}
+        >
+          <View style={styles.rowIcon}>
+            <Ionicons name="text-outline" size={20} color={colors.textSecondary} />
+          </View>
+          <View style={styles.rowContent}>
+            <Text style={styles.rowTitle}>Text size</Text>
+            <Text style={styles.rowSubtitle}>{fontScalePercent}%</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+
+        <View style={styles.divider} />
+
         <Pressable style={styles.row} onPress={() => setPicker('density')}>
           <View style={styles.rowIcon}>
             <Ionicons name="chatbubble-outline" size={20} color={colors.textSecondary} />
@@ -83,6 +99,24 @@ export default function PreferencesScreen({ navigation }: NativeStackScreenProps
           </View>
           <Ionicons name="chevron-forward" size={18} color={colors.muted} />
         </Pressable>
+
+        {/* Debug builds only: every Ping Team card with sample data, to check the look in each theme. */}
+        {__DEV__ && (
+          <>
+            <View style={styles.divider} />
+
+            <Pressable style={styles.row} onPress={() => navigation.navigate('CardsPreview')}>
+              <View style={styles.rowIcon}>
+                <Ionicons name="albums-outline" size={20} color={colors.textSecondary} />
+              </View>
+              <View style={styles.rowContent}>
+                <Text style={styles.rowTitle}>Preview Ping Team cards</Text>
+                <Text style={styles.rowSubtitle}>Debug builds only</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+            </Pressable>
+          </>
+        )}
       </View>
 
       <Modal animationType="fade" onRequestClose={() => setPicker(null)} transparent visible={picker !== null}>

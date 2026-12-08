@@ -15,6 +15,7 @@ import { isViewingChat } from './activeChat';
 import { api } from './api';
 import { checkForUpdate } from './appUpdate';
 import { refreshBuzzes } from './buzz';
+import { logBuzz } from './buzzLog';
 import { channelIdFor, ChannelKind, currentSound, legacyChannelIds, loadSoundChoices, optionFor, optionsFor } from './notificationSounds';
 
 /**
@@ -29,12 +30,18 @@ import { channelIdFor, ChannelKind, currentSound, legacyChannelIds, loadSoundCho
  */
 export interface NotificationTarget {
   slug: string;
+  /** 0 = the person's Ping Team conversation (leave, late coming, tasks and time fixes: those pushes name only the workspace). */
   channel_id: number;
   thread: number | null;
 }
 
 /** Remote message data always arrives as strings, so turn it back into a target. */
 function toTarget(data: RemoteMessage['data'] | undefined): NotificationTarget | null {
+  // A push with a workspace but no conversation, and which is not a buzz, a call or an update: it came from Ping Team.
+  if (data?.slug && !data.channel_id && !data.buzz_batch && !['buzz', 'buzz_stop', 'huddle', 'update'].includes(String(data.kind))) {
+    return { slug: String(data.slug), channel_id: 0, thread: null };
+  }
+
   if (!data?.slug || !data.channel_id) return null;
 
   return {
@@ -228,6 +235,7 @@ function showForeground(): () => void {
       // A buzz (or the sender hanging up): the full-screen alert is shown by the app itself, from the live event and
       // this refresh, so a banner on top of it would be a second alarm.
       if (message.data?.kind === 'buzz' || message.data?.kind === 'buzz_stop') {
+        logBuzz('push arrived while the app is open', message.data?.kind);
         refreshBuzzes();
 
         return;

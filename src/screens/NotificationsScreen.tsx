@@ -1,8 +1,12 @@
 import notifee, { AuthorizationStatus } from '@notifee/react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, AppState, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Alert, AppState, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { api, User } from '../api';
-import { scheduleTestBuzz } from '../buzzBackground';
+import { useNavigation } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RootStack } from '../navigation';
+import { showTestBuzz } from '../buzz';
+import { readBuzzLog } from '../buzzLog';
 import { runBuzzSetup } from '../buzzSetup';
 import { applySoundChoice, registerForNotifications, showTestNotification } from '../notifications';
 import {
@@ -30,6 +34,7 @@ const PAUSES: [number, string][] = [
 ];
 
 export default function NotificationsScreen() {
+  const navigation = useNavigation<NativeStackNavigationProp<RootStack>>();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
@@ -238,6 +243,18 @@ export default function NotificationsScreen() {
               <>
                 <View style={styles.divider} />
 
+                {__DEV__ && (
+                  <>
+                    <Pressable accessibilityRole="button" style={styles.row} onPress={() => navigation.navigate('CardsPreview')}>
+                      <View style={styles.rowContent}>
+                        <Text style={styles.rowTitle}>Preview Ping Team cards</Text>
+                        <Text style={styles.rowSubtitle}>Debug builds only: every card with sample data</Text>
+                      </View>
+                    </Pressable>
+                    <View style={styles.divider} />
+                  </>
+                )}
+
                 <Pressable accessibilityRole="button" style={styles.row} onPress={() => runBuzzSetup().catch(() => {})}>
                   <View style={styles.rowContent}>
                     <Text style={styles.rowTitle}>Ring with the screen off</Text>
@@ -251,17 +268,35 @@ export default function NotificationsScreen() {
                   accessibilityRole="button"
                   style={styles.row}
                   onPress={async () => {
+                    const log = await readBuzzLog();
+
+                    Share.share({ message: log || 'The buzz log is empty.', title: 'Buzz log' }).catch(() => {});
+                  }}
+                >
+                  <View style={styles.rowContent}>
+                    <Text style={styles.rowTitle}>Share the buzz log</Text>
+                    <Text style={styles.rowSubtitle}>What happened to buzzes on this phone, to find out why one did not show</Text>
+                  </View>
+                </Pressable>
+
+                <View style={styles.divider} />
+
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.row}
+                  onPress={async () => {
                     try {
-                      await scheduleTestBuzz();
-                      setNote('A test buzz will ring in 10 seconds. Switch the screen off now to see it wake the phone.');
+                      // The full-screen alert, the way a buzz looks and sounds with the app open.
+                      showTestBuzz();
+                      setNote('The buzz alert is on screen. Answer it to close it.');
                     } catch (e) {
                       Alert.alert('Error', (e as Error).message || 'Could not schedule the test buzz');
                     }
                   }}
                 >
                   <View style={styles.rowContent}>
-                    <Text style={styles.rowTitle}>Test buzz alert (in 10 seconds)</Text>
-                    <Text style={styles.rowSubtitle}>Lock the phone first: the screen should turn on with the buzz</Text>
+                    <Text style={styles.rowTitle}>Test buzz alert</Text>
+                    <Text style={styles.rowSubtitle}>See and hear the full-screen buzz alert on this phone</Text>
                   </View>
                 </Pressable>
               </>

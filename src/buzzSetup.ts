@@ -1,5 +1,5 @@
 import notifee from '@notifee/react-native';
-import { Alert, AppState, Platform } from 'react-native';
+import { Alert, AppState, Linking, Platform } from 'react-native';
 import { storage } from './storage';
 
 /**
@@ -80,8 +80,21 @@ export async function runBuzzSetup(): Promise<void> {
       'Open settings',
     );
 
-    if (go) await notifee.openPowerManagerSettings().catch(() => {});
+    if (go) {
+      const back = cameBack();
+      await notifee.openPowerManagerSettings().catch(() => {});
+      await back;
+    }
   }
+
+  // With the phone in use, a buzz can only open full screen over other apps if this is allowed.
+  const overlay = await ask(
+    'Show buzzes over other apps',
+    'To open a buzz full screen even while you are using another app, find Ping Slack in the next list and allow "Display over other apps".',
+    'Open settings',
+  );
+
+  if (overlay) await Linking.sendIntent('android.settings.action.MANAGE_OVERLAY_PERMISSION').catch(() => {});
 }
 
 /** After sign-in, once only: explain it when this phone needs the setting. */

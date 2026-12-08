@@ -42,13 +42,15 @@ export default function MoreTab({ slug }: { slug: string }) {
     { icon: 'checkmark-circle-outline', label: 'To-dos', screen: 'Todos' },
     { icon: 'folder-outline', label: 'Files', screen: 'Files' },
     { icon: 'create-outline', label: 'Drafts', screen: 'Drafts' },
-    { icon: 'time-outline', label: 'Scheduled', screen: 'Scheduled' },
+    { icon: 'alarm-outline', label: 'Scheduled', screen: 'Scheduled' },
     // Guests cannot browse channels.
     ...(role === 'guest' ? [] : [{ icon: 'grid-outline' as IoniconsIconName, label: 'Browse channels', screen: 'Browse' }]),
+    { icon: 'happy-outline' as IoniconsIconName, label: 'Custom emoji', screen: 'CustomEmoji' },
     ...(isAdmin
       ? [
           { icon: 'person-add-outline' as IoniconsIconName, label: 'Invite people', screen: 'Invites' },
           { icon: 'business-outline' as IoniconsIconName, label: 'Workspace settings', screen: 'WorkspaceSettings' },
+          { icon: 'people-circle-outline' as IoniconsIconName, label: 'Groups', screen: 'Groups' },
         ]
       : []),
   ];
@@ -110,6 +112,14 @@ export default function MoreTab({ slug }: { slug: string }) {
           <Ionicons name="settings-outline" size={22} color={colors.textSecondary} style={styles.menuIcon} />
           <Text style={styles.menuLabel}>Preferences</Text>
         </Pressable>
+
+        {/* Time, leave and the team's activity, right under Preferences (guests do not use attendance). */}
+        {role !== 'guest' && (
+          <Pressable style={styles.menuRow} onPress={() => navigation.navigate('MyActivity', { slug })}>
+            <Ionicons name="time-outline" size={22} color={colors.textSecondary} style={styles.menuIcon} />
+            <Text style={styles.menuLabel}>My Activity</Text>
+          </Pressable>
+        )}
 
         <View style={styles.divider} />
 

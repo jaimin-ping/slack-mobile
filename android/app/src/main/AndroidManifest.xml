@@ -56,6 +56,28 @@
             <data android:scheme="pingchat" />
         </intent-filter>
       </activity>
+      <!-- Rings a buzz natively (screen off, app closed, silent). Same permission as Firebase's own receiver: only Google's push service can send to it. -->
+      <receiver
+        android:name=".BuzzReceiver"
+        android:exported="true"
+        android:permission="com.google.android.c2dm.permission.SEND">
+        <intent-filter>
+          <action android:name="com.google.android.c2dm.intent.RECEIVE" />
+        </intent-filter>
+      </receiver>
+      <receiver android:name=".BuzzStopReceiver" android:exported="false" />
+      <!-- The buzz screen: the phone's own (not React Native), so it opens at once. It turns the screen on and shows over the lock
+           screen, in a task of its own so it never drags the app's screens along. -->
+      <activity
+        android:name=".BuzzAlertActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:taskAffinity=""
+        android:screenOrientation="portrait"
+        android:showWhenLocked="true"
+        android:turnScreenOn="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
       <!-- Opened by a buzz's full-screen notification: turns the screen on and shows over the lock screen. -->
       <activity
         android:name=".BuzzActivity"

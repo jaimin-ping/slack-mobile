@@ -9,20 +9,26 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  SectionList,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CARD_EVENTS } from '../activity/cardTypes';
+import { AttendanceState, STATE_ICON, STATE_LABEL } from '../activity/attendance';
+import { presenceOf, usePresenceLive } from '../activity/presence';
 import { api, Channel, getSession, groupDmName, Message, personName, User, Workspace, saveLastWorkspace } from '../api';
+import { activateParkedAccount, getParkedAccounts, parkCurrentAccount, ParkedAccount, removeParkedAccount } from '../accounts';
+import { startSessionTasks, stopSessionTasks } from '../bootstrap';
 import { RootStack } from '../navigation';
 import { ringHuddle, showHuddleNote } from '../huddleRing';
 import { WorkspaceIconImage } from './AdminScreens';
 import { listenStream, listenUser } from '../realtime';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
-import { Extras, getChannelMeta, setChannelRegistry, setWorkspaceData } from '../workspaceData';
+import { Extras, getChannelMeta, getExtras, setChannelRegistry, setWorkspaceData } from '../workspaceData';
 
 interface Bootstrap {
   workspace: Workspace & { icon_url?: string | null };
@@ -34,6 +40,19 @@ interface Bootstrap {
 interface SectionState {
   [key: string]: boolean;
 }
+
+// A row in the Home list: a tagged union so one SectionList can mix channels, people, group DMs and placeholders.
+type HomeRow =
+  | { key: string; kind: 'channel'; channel: Channel }
+  | { key: string; kind: 'addChannel' }
+  | { key: string; kind: 'person'; person: User }
+  | { key: string; kind: 'groupDm'; group: Channel; title: string }
+  | { key: string; kind: 'addMessage' }
+  | { key: string; kind: 'app'; channel: Channel };
+
+
+// The + button and its menu: the same teal as My Activity.
+const FAB_COLOR = '#0f766e';
 
 // Quick Access Card Component
 function QuickAccessCard({
@@ -78,7 +97,7 @@ function SectionHeader({
   colors: ThemeColors;
 }) {
   return (
-    <View style={[sectionStyles.header, { borderTopColor: colors.line }]}>
+    <View style={[sectionStyles.header, { backgroundColor: colors.dark, borderTopColor: colors.line }]}>
       <Pressable style={sectionStyles.headerLeft} onPress={onToggle}>
         <Text style={[sectionStyles.hashIcon, { color: colors.muted }]}>#</Text>
         <Text style={[sectionStyles.headerTitle, { color: colors.text }]}>{title}</Text>
@@ -235,7 +254,11 @@ export default function HomeTab({ slug }: { slug: string }) {
   const [showFabMenu, setShowFabMenu] = useState(false);
   const [showWorkspaceSwitcher, setShowWorkspaceSwitcher] = useState(false);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [parkedAccounts, setParkedAccounts] = useState<ParkedAccount[]>([]);
+  const [switchingAccount, setSwitchingAccount] = useState(false);
   const [unreadActivity, setUnreadActivity] = useState(0);
+  // My own My Activity state, for the little icon beside my photo (like the web app's rail); it looks again whenever Home comes back.
+  const [myState, setMyState] = useState<AttendanceState | null>(null);
   const [showTodo, setShowTodo] = useState(false);
   const [todoTitle, setTodoTitle] = useState('');
   const [savingTodo, setSavingTodo] = useState(false);
@@ -250,6 +273,24 @@ export default function HomeTab({ slug }: { slug: string }) {
       .catch(() => {});
   }, [slug]);
 
+  useEffect(() => {
+    const look = () => {
+      api<{ state: AttendanceState }>(`/w/${slug}/attendance`)
+        .then((now) => setMyState(now.state))
+        .catch(() => {});
+    };
+
+    look();
+
+    return navigation.addListener('focus', look);
+  }, [slug, navigation]);
+
+  // Names' state icons stay current without reloading Home (collapsed sections and scroll stay as they are).
+  usePresenceLive(slug, (members) => {
+    setWorkspaceData(members, getExtras());
+    setData((current) => (current ? { ...current, members } : current));
+  });
+
   const load = useCallback(async () => {
     try {
       const next = await api<Bootstrap>(`/w/${slug}`);
@@ -259,7 +300,7 @@ export default function HomeTab({ slug }: { slug: string }) {
       setError(null);
 
       // Initialize sections as expanded
-      const initialSections: SectionState = { channels: true, dms: true };
+      const initialSections: SectionState = { channels: true, dms: true, apps: true };
       next.extras.sections.forEach((s) => {
         initialSections[`section-${s.id}`] = true;
       });
@@ -299,14 +340,55 @@ export default function HomeTab({ slug }: { slug: string }) {
       .catch(() => {});
   }, []);
 
+  // Other signed-in accounts, parked while this one is on screen (Slack-desktop style switching).
+  useEffect(() => {
+    if (showWorkspaceSwitcher) getParkedAccounts().then(setParkedAccounts).catch(() => {});
+  }, [showWorkspaceSwitcher]);
+
+  const switchToAccount = async (account: ParkedAccount) => {
+    setShowWorkspaceSwitcher(false);
+    setSwitchingAccount(true);
+    try {
+      stopSessionTasks();
+      await parkCurrentAccount();
+      const activated = await activateParkedAccount(account.user.id);
+
+      if (!activated) return;
+
+      await startSessionTasks();
+      navigation.reset({
+        index: 0,
+        routes: [activated.lastSlug ? { name: 'Home', params: { slug: activated.lastSlug } } : { name: 'Workspaces' }],
+      });
+    } finally {
+      setSwitchingAccount(false);
+    }
+  };
+
+  const addAnotherAccount = async () => {
+    setShowWorkspaceSwitcher(false);
+    await parkCurrentAccount();
+    navigation.navigate('AddAccount');
+  };
+
+  const forgetAccount = (account: ParkedAccount) =>
+    Alert.alert('Sign out of this account', `${personName(account.user)} will need to sign in again on this phone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Sign out',
+        style: 'destructive',
+        onPress: () => removeParkedAccount(account.user.id).then(() => setParkedAccounts((current) => current.filter((item) => item.user.id !== account.user.id))),
+      },
+    ]);
+
   // Real-time unread updates
   useEffect(() => {
     data?.channels.forEach(({ id }) => {
       if (stops.current.has(id)) return;
 
       const stopMessages = listenStream<Message>(id, 'message.sent', (message) => {
-        // Join and leave lines are never unread.
-        if (message.parent_id !== null || message.user.id === me?.id || message.event) return;
+        // Join and leave lines are never unread; the Ping Team cards (leave, tasks, ...) are.
+        if (message.parent_id !== null || message.user.id === me?.id || (message.event && !CARD_EVENTS.includes(message.event))) return;
 
         setData((current) =>
           current && {
@@ -364,6 +446,9 @@ export default function HomeTab({ slug }: { slug: string }) {
   const toggleSection = (key: string) => {
     setSections((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  // The Ping Team conversation (an app, read-only), once the server has made it for this person.
+  const pingTeam = (data?.channels ?? []).find((channel) => channel.app === 'ping_team');
 
   const openChannel = (channel: Channel, title: string, dmUser?: User) => {
     navigation.navigate('Chat', {
@@ -459,6 +544,7 @@ export default function HomeTab({ slug }: { slug: string }) {
           {personName(person)}{isSelf ? ' (you)' : ''}
         </Text>
         {person.status_emoji && <Text>{person.status_emoji}</Text>}
+        {presenceOf(person) && <Text accessibilityLabel={presenceOf(person)?.label}>{presenceOf(person)?.icon}</Text>}
         {!!dm?.unread && (
           <View style={dynamicStyles.unreadBadge}>
             <Text style={dynamicStyles.unreadBadgeText}>{dm.unread}</Text>
@@ -467,6 +553,127 @@ export default function HomeTab({ slug }: { slug: string }) {
       </Pressable>
     );
   };
+
+  const renderRow = (item: HomeRow) => {
+    switch (item.kind) {
+      case 'channel':
+        return renderChannel(item.channel);
+      case 'addChannel':
+        return (
+          <Pressable style={dynamicStyles.addChannelRow} onPress={() => navigation.navigate('NewChannel', { slug })}>
+            <Text style={dynamicStyles.addIcon}>+</Text>
+            <Text style={dynamicStyles.addText}>Add channel</Text>
+          </Pressable>
+        );
+      case 'person':
+        return renderPerson(item.person);
+      case 'groupDm':
+        return (
+          <Pressable style={dynamicStyles.channelRow} onPress={() => openChannel(item.group, item.title)}>
+            <Ionicons name="people" size={20} color={colors.textSecondary} />
+            <Text style={[dynamicStyles.channelName, !!item.group.unread && dynamicStyles.unreadText]} numberOfLines={1}>
+              {item.title}
+            </Text>
+            {!!item.group.unread && (
+              <View style={dynamicStyles.unreadBadge}>
+                <Text style={dynamicStyles.unreadBadgeText}>{item.group.unread}</Text>
+              </View>
+            )}
+          </Pressable>
+        );
+      case 'addMessage':
+        return (
+          <Pressable style={dynamicStyles.addChannelRow} onPress={() => navigation.navigate('NewMessage', { slug })}>
+            <Text style={dynamicStyles.addIcon}>+</Text>
+            <Text style={dynamicStyles.addText}>Start a conversation</Text>
+          </Pressable>
+        );
+      case 'app':
+        return (
+          <Pressable style={dynamicStyles.channelRow} onPress={() => openChannel(item.channel, 'Ping Team')}>
+            <Ionicons name="notifications-outline" size={20} color={colors.textSecondary} />
+            <Text style={[dynamicStyles.channelName, !!item.channel.unread && dynamicStyles.unreadText]} numberOfLines={1}>
+              Ping Team
+            </Text>
+            {!!item.channel.unread && (
+              <View style={dynamicStyles.unreadBadge}>
+                <Text style={dynamicStyles.unreadBadgeText}>{item.channel.unread}</Text>
+              </View>
+            )}
+          </Pressable>
+        );
+    }
+  };
+
+  // Each section sticks to the top (below the workspace header) while its own rows scroll, then hands off to the next one.
+  const customSections = (data?.extras.sections ?? []).map((section) => {
+    const isExpanded = sections[`section-${section.id}`] ?? true;
+
+    return {
+      key: `section-${section.id}`,
+      title: section.name,
+      isExpanded,
+      onToggle: () => toggleSection(`section-${section.id}`),
+      onAdd: isGuest ? undefined : () => navigation.navigate('NewChannel', { slug }),
+      data: isExpanded
+        ? namedChannels
+            .filter((c) => c.section_id === section.id)
+            .map((channel): HomeRow => ({ key: `ch-${channel.id}`, kind: 'channel', channel }))
+        : [],
+    };
+  });
+
+  const channelsExpanded = sections.channels ?? true;
+  const channelsSection = {
+    key: 'channels',
+    title: 'Channels',
+    isExpanded: channelsExpanded,
+    onToggle: () => toggleSection('channels'),
+    onAdd: isGuest ? undefined : () => navigation.navigate('NewChannel', { slug }),
+    data: channelsExpanded
+      ? ([
+          ...namedChannels.filter((c) => !c.section_id).map((channel): HomeRow => ({ key: `ch-${channel.id}`, kind: 'channel', channel })),
+          ...(isGuest ? [] : [{ key: 'add-channel', kind: 'addChannel' } as HomeRow]),
+        ])
+      : [],
+  };
+
+  const dmsExpanded = sections.dms ?? true;
+  const groupDms = (data?.channels ?? []).filter(
+    (channel) =>
+      channel.type === 'dm' &&
+      channel.dm_user_id === null &&
+      !!channel.dm_user_ids?.length &&
+      (!channel.hidden || channel.unread > 0),
+  );
+  const dmsSection = {
+    key: 'dms',
+    title: 'Direct messages',
+    isExpanded: dmsExpanded,
+    onToggle: () => toggleSection('dms'),
+    onAdd: () => navigation.navigate('NewMessage', { slug }),
+    data: dmsExpanded
+      ? ([
+          ...people.map((person): HomeRow => ({ key: `person-${person.id}`, kind: 'person', person })),
+          ...groupDms.map((group): HomeRow => ({ key: `gdm-${group.id}`, kind: 'groupDm', group, title: groupDmName(group, data?.members ?? []) })),
+          ...(people.length === 0 ? [{ key: 'add-message', kind: 'addMessage' } as HomeRow] : []),
+        ])
+      : [],
+  };
+
+  const appsExpanded = sections.apps ?? true;
+  const appsSection = pingTeam
+    ? {
+        key: 'apps',
+        title: 'Apps',
+        isExpanded: appsExpanded,
+        onToggle: () => toggleSection('apps'),
+        onAdd: undefined as (() => void) | undefined,
+        data: appsExpanded ? [{ key: `app-${pingTeam.id}`, kind: 'app', channel: pingTeam } as HomeRow] : [],
+      }
+    : null;
+
+  const homeSections = [...customSections, channelsSection, dmsSection, ...(appsSection ? [appsSection] : [])];
 
   return (
     <View style={dynamicStyles.container}>
@@ -494,6 +701,24 @@ export default function HomeTab({ slug }: { slug: string }) {
           >
             <Ionicons name="search" size={22} color={colors.textBright} />
           </Pressable>
+          {(() => {
+            // Leave / late / early (from the member list) come first; otherwise my state now. Nothing while not working.
+            const mine = data?.members.find((member) => member.id === me?.id);
+            const flag = mine?.attendance?.flag ?? null;
+            const state = myState ?? mine?.attendance?.state ?? 'off';
+            const shown = flag ?? (state === 'off' ? null : { icon: STATE_ICON[state], label: STATE_LABEL[state] });
+
+            return shown ? (
+              <Pressable
+                accessibilityLabel={`My Activity: ${shown.label}`}
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('MyActivity', { slug })}
+                style={{ alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 8, height: 30, justifyContent: 'center', width: 30 }}
+              >
+                <Text style={{ fontSize: 16 }}>{shown.icon}</Text>
+              </Pressable>
+            ) : null;
+          })()}
           <Pressable
             style={dynamicStyles.headerIcon}
             onPress={() => setShowProfileMenu(true)}
@@ -504,9 +729,12 @@ export default function HomeTab({ slug }: { slug: string }) {
         </View>
       </WorkspaceHeader>
 
-      {/* Content */}
-      <ScrollView
+      {/* Content: a SectionList so each section's header sticks to the top while its own rows scroll underneath. */}
+      <SectionList
         style={dynamicStyles.content}
+        sections={homeSections}
+        keyExtractor={(item: HomeRow) => item.key}
+        stickySectionHeadersEnabled
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -518,132 +746,69 @@ export default function HomeTab({ slug }: { slug: string }) {
             tintColor={colors.text}
           />
         }
-      >
-        {error && <Text style={dynamicStyles.error}>{error}</Text>}
+        ListHeaderComponent={
+          <>
+            {error && <Text style={dynamicStyles.error}>{error}</Text>}
 
-        {/* Quick Access Cards */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={dynamicStyles.quickCardsContainer}
-          contentContainerStyle={dynamicStyles.quickCardsContent}
-        >
-          <QuickAccessCard
-            icon="download-outline"
-            title="Catch up"
-            subtitle={unreadActivity > 0 ? `${unreadActivity} new` : 'Caught up'}
-            onPress={() => navigation.navigate('Activity', { slug })}
+            {/* Quick Access Cards */}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={dynamicStyles.quickCardsContainer}
+              contentContainerStyle={dynamicStyles.quickCardsContent}
+            >
+              <QuickAccessCard
+                icon="time-outline"
+                title="My Activity"
+                subtitle="Time & leave"
+                onPress={() => navigation.navigate('MyActivity', { slug })}
+                colors={colors}
+              />
+              <QuickAccessCard
+                icon="download-outline"
+                title="Catch up"
+                subtitle={unreadActivity > 0 ? `${unreadActivity} new` : 'Caught up'}
+                onPress={() => navigation.navigate('Activity', { slug })}
+                colors={colors}
+              />
+              <QuickAccessCard
+                icon="chatbubbles-outline"
+                title="Threads"
+                onPress={() => navigation.navigate('Threads', { slug })}
+                colors={colors}
+              />
+              <QuickAccessCard
+                icon="checkmark-circle-outline"
+                title="To-dos"
+                onPress={() => navigation.navigate('Todos')}
+                colors={colors}
+              />
+              <QuickAccessCard
+                icon="folder-outline"
+                title="Files"
+                subtitle=""
+                onPress={() => navigation.navigate('Files', { slug })}
+                colors={colors}
+              />
+            </ScrollView>
+          </>
+        }
+        renderSectionHeader={({ section }) => (
+          <SectionHeader
+            title={section.title}
+            isExpanded={section.isExpanded}
+            onToggle={section.onToggle}
+            onAdd={section.onAdd}
             colors={colors}
           />
-          <QuickAccessCard
-            icon="chatbubbles-outline"
-            title="Threads"
-            onPress={() => navigation.navigate('Threads', { slug })}
-            colors={colors}
-          />
-          <QuickAccessCard
-            icon="checkmark-circle-outline"
-            title="To-dos"
-            onPress={() => navigation.navigate('Todos')}
-            colors={colors}
-          />
-          <QuickAccessCard
-            icon="folder-outline"
-            title="Files"
-            subtitle=""
-            onPress={() => navigation.navigate('Files', { slug })}
-            colors={colors}
-          />
-        </ScrollView>
-
-        {/* Custom Sections */}
-        {data?.extras.sections.map((section) => (
-          <View key={section.id}>
-            <SectionHeader
-              title={section.name}
-              isExpanded={sections[`section-${section.id}`] ?? true}
-              onToggle={() => toggleSection(`section-${section.id}`)}
-              onAdd={isGuest ? undefined : () => navigation.navigate('NewChannel', { slug })}
-              colors={colors}
-            />
-            {sections[`section-${section.id}`] &&
-              namedChannels
-                .filter((c) => c.section_id === section.id)
-                .map(renderChannel)}
-          </View>
-        ))}
-
-        {/* Channels Section */}
-        <SectionHeader
-          title="Channels"
-          isExpanded={sections.channels ?? true}
-          onToggle={() => toggleSection('channels')}
-          onAdd={isGuest ? undefined : () => navigation.navigate('NewChannel', { slug })}
-          colors={colors}
-        />
-        {sections.channels &&
-          namedChannels.filter((c) => !c.section_id).map(renderChannel)}
-        {sections.channels && !isGuest && (
-          <Pressable
-            style={dynamicStyles.addChannelRow}
-            onPress={() => navigation.navigate('NewChannel', { slug })}
-          >
-            <Text style={dynamicStyles.addIcon}>+</Text>
-            <Text style={dynamicStyles.addText}>Add channel</Text>
-          </Pressable>
         )}
-
-        {/* Direct Messages Section */}
-        <SectionHeader
-          title="Direct messages"
-          isExpanded={sections.dms ?? true}
-          onToggle={() => toggleSection('dms')}
-          onAdd={() => navigation.navigate('NewMessage', { slug })}
-          colors={colors}
-        />
-        {sections.dms && people.map(renderPerson)}
-        {sections.dms &&
-          (data?.channels ?? [])
-            .filter(
-              (channel) =>
-                channel.type === 'dm' &&
-                channel.dm_user_id === null &&
-                !!channel.dm_user_ids?.length &&
-                (!channel.hidden || channel.unread > 0),
-            )
-            .map((group) => {
-              const title = groupDmName(group, data?.members ?? []);
-
-              return (
-                <Pressable key={group.id} style={dynamicStyles.channelRow} onPress={() => openChannel(group, title)}>
-                  <Ionicons name="people" size={20} color={colors.textSecondary} />
-                  <Text style={[dynamicStyles.channelName, !!group.unread && dynamicStyles.unreadText]} numberOfLines={1}>
-                    {title}
-                  </Text>
-                  {!!group.unread && (
-                    <View style={dynamicStyles.unreadBadge}>
-                      <Text style={dynamicStyles.unreadBadgeText}>{group.unread}</Text>
-                    </View>
-                  )}
-                </Pressable>
-              );
-            })}
-        {sections.dms && people.length === 0 && (
-          <Pressable
-            style={dynamicStyles.addChannelRow}
-            onPress={() => navigation.navigate('NewMessage', { slug })}
-          >
-            <Text style={dynamicStyles.addIcon}>+</Text>
-            <Text style={dynamicStyles.addText}>Start a conversation</Text>
-          </Pressable>
-        )}
-
-        <View style={{ height: 100 }} />
-      </ScrollView>
+        renderItem={({ item }: { item: HomeRow }) => renderRow(item)}
+        ListFooterComponent={<View style={{ height: 100 }} />}
+      />
 
       {/* FAB */}
       <Pressable
-        style={[dynamicStyles.fab, { backgroundColor: colors.action }]}
+        style={[dynamicStyles.fab, { backgroundColor: FAB_COLOR }]}
         onPress={() => setShowFabMenu(true)}
       >
         <Text style={dynamicStyles.fabIcon}>+</Text>
@@ -661,7 +826,7 @@ export default function HomeTab({ slug }: { slug: string }) {
                 setShowTodo(true);
               }}
             >
-              <View style={[fabMenuStyles.iconContainer, { backgroundColor: colors.action }]}>
+              <View style={[fabMenuStyles.iconContainer, { backgroundColor: FAB_COLOR }]}>
                 <Ionicons name="checkmark-circle-outline" size={22} color="#fff" />
               </View>
               <View style={fabMenuStyles.textContainer}>
@@ -679,7 +844,7 @@ export default function HomeTab({ slug }: { slug: string }) {
                 navigation.navigate('CreateChannel', { slug });
               }}
             >
-              <View style={[fabMenuStyles.iconContainer, { backgroundColor: colors.action }]}>
+              <View style={[fabMenuStyles.iconContainer, { backgroundColor: FAB_COLOR }]}>
                 <Text style={fabMenuStyles.hashIcon}>#</Text>
               </View>
               <View style={fabMenuStyles.textContainer}>
@@ -691,7 +856,7 @@ export default function HomeTab({ slug }: { slug: string }) {
 
             {/* Message Button */}
             <Pressable
-              style={[fabMenuStyles.messageButton, { backgroundColor: colors.action }]}
+              style={[fabMenuStyles.messageButton, { backgroundColor: FAB_COLOR }]}
               onPress={() => {
                 setShowFabMenu(false);
                 navigation.navigate('NewMessage', { slug });
@@ -816,6 +981,43 @@ export default function HomeTab({ slug }: { slug: string }) {
               <Ionicons name="add-circle-outline" size={22} color={colors.textSecondary} />
               <Text style={[workspaceSwitcherStyles.addText, { color: colors.textSecondary }]}>
                 Add a workspace
+              </Text>
+            </Pressable>
+
+            {parkedAccounts.length > 0 && (
+              <>
+                <View style={[workspaceSwitcherStyles.divider, { backgroundColor: colors.line }]} />
+                <Text style={[workspaceSwitcherStyles.title, workspaceSwitcherStyles.accountsTitle, { color: colors.text }]}>Accounts</Text>
+                {parkedAccounts.map((account) => (
+                  <Pressable
+                    key={account.user.id}
+                    disabled={switchingAccount}
+                    onLongPress={() => forgetAccount(account)}
+                    onPress={() => switchToAccount(account)}
+                    style={workspaceSwitcherStyles.workspaceRow}
+                  >
+                    <View style={[workspaceSwitcherStyles.workspaceIcon, { backgroundColor: colors.brand }]}>
+                      <Text style={workspaceSwitcherStyles.workspaceIconText}>{account.user.name.charAt(0)}</Text>
+                    </View>
+                    <View style={workspaceSwitcherStyles.accountText}>
+                      <Text numberOfLines={1} style={[workspaceSwitcherStyles.workspaceName, { color: colors.text }]}>
+                        {personName(account.user)}
+                      </Text>
+                      {!!account.user.email && (
+                        <Text numberOfLines={1} style={[workspaceSwitcherStyles.accountEmail, { color: colors.textSecondary }]}>
+                          {account.user.email}
+                        </Text>
+                      )}
+                    </View>
+                  </Pressable>
+                ))}
+              </>
+            )}
+
+            <Pressable style={workspaceSwitcherStyles.addRow} onPress={addAnotherAccount}>
+              <Ionicons name="person-add-outline" size={22} color={colors.textSecondary} />
+              <Text style={[workspaceSwitcherStyles.addText, { color: colors.textSecondary }]}>
+                Add another account
               </Text>
             </Pressable>
           </View>
@@ -1004,6 +1206,17 @@ const workspaceSwitcherStyles = StyleSheet.create({
   },
   addText: {
     fontSize: 16,
+  },
+  accountText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  accountEmail: {
+    fontSize: 13,
+    marginTop: 1,
+  },
+  accountsTitle: {
+    marginBottom: 8,
   },
 });
 

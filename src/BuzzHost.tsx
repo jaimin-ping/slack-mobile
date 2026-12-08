@@ -1,15 +1,96 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Component, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { answerBuzz, BuzzItem, dismissMissed, reasonOf, REPLIES, ringOut, secondsLeft, useBuzz } from './buzz';
+import { answerBuzz, BuzzItem, dismissMissed, reasonOf, REPLIES, RING_SECONDS, ringLeft, ringOut, useBuzz } from './buzz';
 import { startBuzzAlarm, stopBuzzAlarm } from './buzzAlarm';
+import { logBuzz } from './buzzLog';
 import { ThemeColors } from './theme';
 import { Avatar, useTheme } from './ui';
 
 const clock = (seconds: number) => `0:${String(seconds).padStart(2, '0')}`;
-const ringLength = (buzz: BuzzItem) =>
-  Math.max(1, Math.round((new Date(buzz.expires_at).getTime() - new Date(buzz.created_at ?? buzz.expires_at).getTime()) / 1000) || 30);
+
+/** "3:05 PM" for a missed card. A buzz rings for 30 seconds, so it was sent that long before it ended. */
+const timeOf = (buzz: BuzzItem) =>
+  new Date(buzz.created_at ?? new Date(buzz.expires_at).getTime() - RING_SECONDS * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+const TICKS = 60;
+const RING = 168;
+
+/** The sender's avatar with two rings pulsing out of it and a ring of 60 ticks that empties as the 30 seconds run out. */
+function CountdownAvatar({ buzz, fraction }: { buzz: BuzzItem; fraction: number }) {
+  const pulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(Animated.timing(pulse, { toValue: 1, duration: 1600, easing: Easing.out(Easing.quad), useNativeDriver: true }));
+
+    loop.start();
+
+    return () => loop.stop();
+  }, [pulse]);
+
+  const wave = (delay: number) => {
+    const progress = Animated.modulo(Animated.add(pulse, delay), 1);
+
+    return {
+      opacity: progress.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0] }),
+      transform: [{ scale: progress.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1.45] }) }],
+    };
+  };
+
+  return (
+    <View style={ringStyles.wrap}>
+      <Animated.View style={[ringStyles.wave, wave(0)]} />
+      <Animated.View style={[ringStyles.wave, wave(0.5)]} />
+      {Array.from({ length: TICKS }, (_, index) => {
+        const angle = (index / TICKS) * Math.PI * 2 - Math.PI / 2;
+        const radius = RING / 2 - 4;
+
+        return (
+          <View
+            key={index}
+            style={[
+              ringStyles.tick,
+              {
+                left: RING / 2 + radius * Math.cos(angle) - 3,
+                top: RING / 2 + radius * Math.sin(angle) - 3,
+                opacity: index / TICKS < fraction ? 1 : 0.18,
+              },
+            ]}
+          />
+        );
+      })}
+      {buzz.sender && <Avatar size={112} user={buzz.sender} />}
+    </View>
+  );
+}
+
+const ringStyles = StyleSheet.create({
+  wrap: { alignItems: 'center', height: RING, justifyContent: 'center', width: RING },
+  wave: { backgroundColor: 'rgba(255,255,255,0.35)', borderRadius: RING / 2, height: RING - 24, position: 'absolute', width: RING - 24 },
+  tick: { backgroundColor: '#ffffff', borderRadius: 3, height: 6, position: 'absolute', width: 6 },
+});
+
+/**
+ * If the buzz screen ever crashes, only it disappears (and the alarm stops); the rest of the app carries on, and the
+ * problem is written to the buzz log.
+ */
+export class BuzzBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    stopBuzzAlarm();
+    logBuzz('the buzz screen crashed', error.message);
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 /**
  * The person being buzzed: a full-screen alert that rings (the web app's buzz alarm) and vibrates until it is
@@ -17,14 +98,14 @@ const ringLength = (buzz: BuzzItem) =>
  * above the navigator, like the incoming-huddle sheet.
  */
 export default function BuzzHost({ onOpenChat }: { onOpenChat: (buzz: BuzzItem) => void }) {
-  const { incoming, missed } = useBuzz();
+  const { incoming, missed, notice } = useBuzz();
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const [, setTick] = useState(0);
   const ringing = useRef(false);
 
-  const live = incoming.filter((buzz) => secondsLeft(buzz.expires_at) > 0);
+  const live = incoming.filter((buzz) => ringLeft(buzz) > 0);
   const current = live[0] ?? null;
 
   // Count down, and let the ones whose time is up move to "missed".
@@ -37,16 +118,18 @@ export default function BuzzHost({ onOpenChat }: { onOpenChat: (buzz: BuzzItem) 
   }, [incoming.length]);
 
   useEffect(() => {
-    incoming.filter((buzz) => secondsLeft(buzz.expires_at) <= 0).forEach((buzz) => ringOut(buzz));
+    incoming.filter((buzz) => ringLeft(buzz) <= 0).forEach((buzz) => ringOut(buzz));
   });
 
   // The alarm runs while an alert is up, and only then.
   useEffect(() => {
     if (current && !ringing.current) {
       ringing.current = true;
+      logBuzz('alert shown', current.id);
       startBuzzAlarm();
     } else if (!current && ringing.current) {
       ringing.current = false;
+      logBuzz('alert closed');
       stopBuzzAlarm();
     }
   }, [current]);
@@ -59,8 +142,8 @@ export default function BuzzHost({ onOpenChat }: { onOpenChat: (buzz: BuzzItem) 
   );
 
   const reason = current ? reasonOf(current.reason) : null;
-  const left = current ? secondsLeft(current.expires_at) : 0;
-  const progress = current ? Math.min(1, left / ringLength(current)) : 0;
+  const left = current ? ringLeft(current) : 0;
+  const progress = Math.min(1, left / RING_SECONDS);
 
   return (
     <>
@@ -72,7 +155,9 @@ export default function BuzzHost({ onOpenChat }: { onOpenChat: (buzz: BuzzItem) 
             <ScrollView contentContainerStyle={[styles.alertContent, { paddingBottom: insets.bottom + 24, paddingTop: insets.top + 24 }]}>
               {live.length > 1 && <Text style={styles.more}>+{live.length - 1} more buzz{live.length > 2 ? 'es' : ''} waiting</Text>}
 
-              <View style={styles.avatarRing}>{current.sender && <Avatar size={112} user={current.sender} />}</View>
+              {notice && <Text style={styles.notice}>{notice}</Text>}
+
+              <CountdownAvatar buzz={current} fraction={progress} />
 
               <Text style={styles.label}>⚡ BUZZ</Text>
               <Text accessibilityRole="header" style={styles.title}>
@@ -105,7 +190,15 @@ export default function BuzzHost({ onOpenChat }: { onOpenChat: (buzz: BuzzItem) 
                 ))}
               </View>
 
-              <Pressable accessibilityRole="button" onPress={() => onOpenChat(current)} style={styles.openChat}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  // Closes the alert without answering (it waits under "You missed a buzz"), then opens the conversation.
+                  ringOut(current);
+                  onOpenChat(current);
+                }}
+                style={styles.openChat}
+              >
                 <Text style={styles.openChatText}>💬 Open chat with {current.sender?.name ?? 'them'}</Text>
               </Pressable>
             </ScrollView>
@@ -115,6 +208,7 @@ export default function BuzzHost({ onOpenChat }: { onOpenChat: (buzz: BuzzItem) 
 
       {missed.length > 0 && !current && (
         <View accessibilityRole="alert" pointerEvents="box-none" style={[styles.missedWrap, { top: insets.top + 8 }]}>
+          {notice && <Text style={styles.missedNotice}>{notice}</Text>}
           {missed.slice(0, 3).map((buzz) => {
             const tone = reasonOf(buzz.reason);
 
@@ -130,7 +224,7 @@ export default function BuzzHost({ onOpenChat }: { onOpenChat: (buzz: BuzzItem) 
                       </Text>
                       <Text numberOfLines={1} style={styles.missedSub}>
                         {tone.icon} {buzz.reason === 'custom' ? 'Buzz' : tone.label}
-                        {buzz.message ? ` · “${buzz.message}”` : ''}
+                        {buzz.message ? ` · “${buzz.message}”` : ''} · {timeOf(buzz)}
                       </Text>
                     </View>
                     <Pressable accessibilityLabel="Dismiss" accessibilityRole="button" hitSlop={10} onPress={() => dismissMissed(buzz.id)}>
@@ -162,7 +256,8 @@ const createStyles = (colors: ThemeColors) =>
     shade: { backgroundColor: 'rgba(2,6,23,0.7)', bottom: 0, left: 0, position: 'absolute', right: 0, top: 0 },
     alertContent: { alignItems: 'center', flexGrow: 1, justifyContent: 'center', paddingHorizontal: 24 },
     more: { color: 'rgba(255,255,255,0.75)', fontSize: 14, fontWeight: '600', marginBottom: 16 },
-    avatarRing: { borderColor: 'rgba(255,255,255,0.85)', borderRadius: 40, borderWidth: 4, padding: 4 },
+    notice: { backgroundColor: 'rgba(220,38,38,0.9)', borderRadius: 10, color: '#ffffff', fontSize: 14, fontWeight: '700', marginBottom: 14, overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 8, textAlign: 'center' },
+    missedNotice: { backgroundColor: colors.danger, borderRadius: 10, color: '#ffffff', fontSize: 14, fontWeight: '700', overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 8, textAlign: 'center' },
     label: { color: 'rgba(255,255,255,0.75)', fontSize: 14, fontWeight: '700', letterSpacing: 3, marginTop: 24 },
     title: { color: '#ffffff', fontSize: 30, fontWeight: '800', marginTop: 6, textAlign: 'center' },
     chip: { backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: 20, marginTop: 16, paddingHorizontal: 18, paddingVertical: 8 },

@@ -42,6 +42,15 @@ export async function connect(): Promise<Pusher | null> {
   return client;
 }
 
+/** Calls the handler every time the connection to the server is (re)established, e.g. when the network comes back. */
+export function onConnected(handler: () => void): () => void {
+  const connection = client?.connection;
+
+  connection?.bind('connected', handler);
+
+  return () => connection?.unbind('connected', handler);
+}
+
 export function joinPresence(channelName: string) {
   return client ? client.subscribe(channelName) : null;
 }

@@ -7,6 +7,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, Vie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, Channel, getSession, groupDmName, personName, User } from '../api';
 import { RootStack } from '../navigation';
+import { presenceOf, usePresenceLive } from '../activity/presence';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 import { setChannelRegistry } from '../workspaceData';
@@ -43,6 +44,9 @@ export default function DMsTab({ slug }: { slug: string }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Their My Activity state (working, lunch, leave...) changes all day: only the member list is fetched again.
+  usePresenceLive(slug, (members) => setData((current) => (current ? { ...current, members } : current)));
 
   const openDM = async (person: User) => {
     const dmUser = {
@@ -158,6 +162,7 @@ export default function DMsTab({ slug }: { slug: string }) {
               <View style={styles.dmInfo}>
                 <Text style={[styles.dmName, !!dm?.unread && styles.unread]}>
                   {personName(person)}{isSelf ? ' (you)' : ''}
+                  {presenceOf(person) ? `  ${presenceOf(person)?.icon}` : ''}
                 </Text>
                 {person.status_text && (
                   <Text style={styles.dmStatus} numberOfLines={1}>

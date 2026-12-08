@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import type { AttnItem, CardEvent, LeaveChangeItem, LeaveItem, LogChangeItem, NoticeItem, TaskRequestItem } from './activity/cardTypes';
 import { DEFAULT_SERVER_URL } from './config';
 import { storage } from './storage';
 
@@ -22,12 +23,14 @@ export interface User {
   phone?: string | null;
   /** IANA name such as "Asia/Kolkata". */
   timezone?: string | null;
-  role?: 'owner' | 'admin' | 'member' | 'guest';
+  role?: 'owner' | 'admin' | 'hr' | 'manager' | 'member' | 'guest';
   name_pronunciation?: string | null;
   skype?: string | null;
   start_date?: string | null;
   name_recording_url?: string | null;
   in_dnd?: boolean;
+  /** "My Activity" today (working, lunch, tea, away, out_for_work, off), with today's leave or heads-up. Null when unused today. */
+  attendance?: { state: 'working' | 'lunch' | 'tea' | 'away' | 'out_for_work' | 'off'; flag?: { icon: string; label: string } | null } | null;
   /** My own preferences, returned by `/me` only. */
   theme?: 'light' | 'dark' | 'system';
   dnd_from?: string | null;
@@ -64,6 +67,8 @@ export interface Channel {
   unread: number;
   section_id: number | null;
   muted?: boolean;
+  /** An app's conversation ("ping_team"): read-only, listed under Apps. */
+  app?: string | null;
 }
 
 /** The title of a group DM: the other people's names, joined with commas. */
@@ -154,9 +159,16 @@ export interface Message {
   /** Set on a huddle's message; show it instead of the body. */
   huddle?: HuddleSummary | null;
   /** A grey line such as "Name joined #ops." (user is who it is about). Never unread, never notifies. */
-  event?: 'joined' | 'left' | 'removed' | 'buzz' | null;
+  event?: 'joined' | 'left' | 'removed' | 'buzz' | CardEvent | null;
   /** On a buzz line (event "buzz"): who was buzzed and each answer, kept live by the server. */
   buzz?: BuzzSummary | null;
+  /** Ping Team cards: only the one that matches event is filled. */
+  leave?: LeaveItem | null;
+  notice?: NoticeItem | null;
+  taskreq?: TaskRequestItem | null;
+  leavechange?: LeaveChangeItem | null;
+  logchange?: LogChangeItem | null;
+  attn?: AttnItem | null;
   /** Up to 5 people who replied in the thread, newest first. */
   reply_user_ids?: number[];
   pinned_by?: number | null;
@@ -189,6 +201,9 @@ export async function loadSession(): Promise<Session | null> {
   // Older builds stored whatever address was typed, so pin it to this one.
   session = parsed ? { ...parsed, server: SERVER_URL } : null;
 
+  // The phone's own buzz screen (native code) reads the stored session to answer a buzz, so the stored address must be right too.
+  if (parsed && session && parsed.server !== SERVER_URL) await store.set(JSON.stringify(session)).catch(() => {});
+
   return session;
 }
 
@@ -197,8 +212,15 @@ export class ApiError extends Error {
     message: string,
     public status: number,
     public twoFactorRequired = false,
+    /** Laravel's per-field validation messages (`errors.start_time[0]`), when the server sent them. */
+    public errors: Record<string, string[]> | undefined = undefined,
   ) {
     super(message);
+  }
+
+  /** The first message for a field, or the general one. */
+  field(name: string): string | undefined {
+    return this.errors?.[name]?.[0];
   }
 }
 
@@ -238,7 +260,7 @@ async function send<T>(token: string | null, path: string, method: string, body?
       endedHandler?.(response.status === 403 ? (data?.message ?? 'Your account has been deactivated.') : null);
     }
 
-    throw new ApiError(data?.message ?? 'Something went wrong. Try again.', response.status, Boolean(data?.two_factor_required));
+    throw new ApiError(data?.message ?? 'Something went wrong. Try again.', response.status, Boolean(data?.two_factor_required), data?.errors);
   }
 
   return data as T;
@@ -322,6 +344,12 @@ export async function googleExchange(code: string, verifier: string, twoFactorCo
   });
 
   return remember(data);
+}
+
+/** Makes an already-signed-in account (one switched to from the parked-accounts list) the active session, without logging in again. */
+export async function setSession(next: Session): Promise<void> {
+  session = next;
+  await store.set(JSON.stringify(session));
 }
 
 export async function logout(): Promise<void> {

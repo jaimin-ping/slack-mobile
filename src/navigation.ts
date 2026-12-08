@@ -1,6 +1,8 @@
 export type RootStack = {
   Workspaces: undefined;
   Home: { slug: string };
+  /** Signing into a second account while the first stays parked (Slack-desktop style account switching). */
+  AddAccount: undefined;
   Chat: {
     slug: string;
     channelId: number;
@@ -10,6 +12,9 @@ export type RootStack = {
     dmUser?: { id: number; name: string; avatar_url?: string | null; status_emoji?: string | null };
   };
   Activity: { slug: string };
+  MyActivity: { slug: string };
+  /** Development only: every Ping Team card with sample data. */
+  CardsPreview: undefined;
   Search: { slug: string };
   Browse: { slug: string };
   NewChannel: { slug: string };
@@ -23,6 +28,8 @@ export type RootStack = {
   Todos: undefined;
   Invites: { slug: string };
   WorkspaceSettings: { slug: string };
+  Groups: { slug: string };
+  CustomEmoji: { slug: string };
   SearchResults: { slug: string; q: string };
   Unreads: { slug: string };
   UserProfile: { slug: string; userId: number };
@@ -30,13 +37,32 @@ export type RootStack = {
   Profile: undefined;
   Preferences: undefined;
   ColorMode: undefined;
+  TextSize: undefined;
   Notifications: undefined;
-  ChannelInfo: { slug: string; channelId: number; title: string };
+  ChannelInfo: {
+    slug: string;
+    channelId: number;
+    title: string;
+    /** Opens straight to that tab instead of the default About tab. */
+    tab?: 'about' | 'members' | 'settings';
+  };
+  /** A dedicated full-screen "Edit channel" page (description + topic), opened directly, with no Details screen underneath. */
+  EditChannelDetails: { slug: string; channelId: number; title: string };
+  /** A dedicated full-screen "Add people" page, opened directly, with no Details screen underneath. */
+  AddChannelPeople: { slug: string; channelId: number; title: string };
   ChannelFiles: { slug: string; channelId: number; title: string };
   Pins: { slug: string; channelId: number; title: string };
   /** `mic` and `camera` are the choices made on the incoming-huddle sheet (microphone on and camera off when left out). */
   Huddle: { slug: string; channelId: number; title: string; mic?: boolean; camera?: boolean };
   Canvas: { slug: string; channelId: number; title: string };
+  /** A channel-scoped secure note (passwords, access info), the same shape and editing flow as Canvas. */
+  Credentials: { slug: string; channelId: number; title: string };
+  /** The channel menu's "Settings & details" row: a dedicated page, not a tab, matching Slack's own app. */
+  ChannelSettings: { slug: string; channelId: number; title: string };
+  /** The channel menu's "Notifications" row: a dedicated page, not a tab. */
+  ChannelNotifications: { slug: string; channelId: number; title: string };
+  /** The channel menu's "Members" row: a dedicated page (All Members / Channel Managers), not a tab. */
+  ChannelMembers: { slug: string; channelId: number; title: string };
   Forward: { slug: string; channelId: number; messageId: number };
   ImageViewer: {
     slug: string;

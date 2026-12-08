@@ -1,0 +1,82 @@
+package com.pingslack.mobile
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+
+/**
+ * Hears every push the phone gets (next to Firebase's own receiver) and rings a buzz natively.
+ *
+ * A buzz reaches the phone in one of two shapes:
+ *  - the current one: data only, kind = "buzz" with the title, body and batch (the sender hanging up is kind = "buzz_stop");
+ *  - the older one: a plain notification whose tag is "buzz-<batch>" (a server that has not been updated yet). Firebase shows
+ *    that notification itself, which only makes a sound, so it is replaced here (same tag) by the real alarm a moment later.
+ * Everything else is ignored.
+ */
+class BuzzReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val extras = intent.extras ?: return
+    val type = extras.getString("message_type")
+
+    // What a push carries (the keys only, never the values), so a buzz that does not ring can be explained from the log.
+    Log.d(TAG, "push received, type=$type keys=${extras.keySet().sorted()}")
+
+    // The same broadcast also carries control messages that are not pushes.
+    if (type != null && type != "gcm") return
+
+    val kind = extras.getString("kind")
+    val slug = extras.getString("slug")
+    val tag = extras.getString("gcm.notification.tag") ?: extras.getString("gcm.n.tag")
+    val title = extras.getString("title") ?: extras.getString("gcm.notification.title") ?: extras.getString("gcm.n.title")
+    val body = extras.getString("body") ?: extras.getString("gcm.notification.body") ?: extras.getString("gcm.n.body")
+
+    when {
+      kind == "buzz" -> {
+        val batch = extras.getString("buzz_batch") ?: return
+
+        BuzzRinger.ring(context, title ?: "⚡ Buzz", body ?: "Someone needs you right now.", batch, slug)
+      }
+
+      kind == "buzz_stop" -> {
+        val batch = extras.getString("buzz_batch") ?: return
+
+        Log.d(TAG, "buzz $batch was stopped by the sender")
+        BuzzRinger.stop(context, batch)
+      }
+
+      // The older shape: Firebase shows this notification itself. A server that has not been updated sends a buzz as a call
+      // (kind = "huddle") or with no kind at all, both with the tag "buzz-<batch>". The current server's notification-only
+      // buzz for someone with notifications paused has a batch in its data and must not ring, so it is left out here.
+      tag != null && tag.startsWith("buzz-") && title != null && !title.contains("stopped buzzing", ignoreCase = true) &&
+        (kind == "huddle" || (kind == null && !extras.containsKey("buzz_batch"))) -> {
+        val batch = tag.removePrefix("buzz-")
+        val pending = goAsync()
+
+        Log.d(TAG, "older buzz notification $batch: ringing over it")
+
+        // Firebase posts its notification at about the same time; the alarm goes in after it so it replaces it.
+        Handler(Looper.getMainLooper()).postDelayed({
+          try {
+            BuzzRinger.ring(context, title, body ?: "Someone needs you right now.", batch, slug)
+          } finally {
+            pending.finish()
+          }
+        }, 1500)
+      }
+    }
+  }
+
+  companion object {
+    private const val TAG = "BuzzReceiver"
+  }
+}
+
+/** The notification was swiped away: stop vibrating. */
+class BuzzStopReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    BuzzRinger.stop(context, intent.getStringExtra("buzz_batch"))
+  }
+}

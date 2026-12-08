@@ -25,6 +25,17 @@ export const getExtras = () => extras;
 
 export const getMembers = () => members;
 
+/**
+ * Clears every cached workspace/channel fact. Call this when switching to a different signed-in
+ * account -- channel IDs are only unique within one workspace, so a stale entry here could otherwise
+ * show one account's channel title (e.g. a DM partner's name) under a different account's channel ID.
+ */
+export function resetWorkspaceData() {
+  members = [];
+  extras = { groups: [], emojis: [], sections: [] };
+  channelMeta.clear();
+}
+
 export function mentionNames(meId?: number): string[] {
   return [
     ...members.filter((member) => member.id !== meId).map((member) => member.name),
@@ -47,6 +58,8 @@ export interface ChannelMeta {
   notifyLevel: NonNullable<Channel['notify_level']>;
   /** The other people in a direct message or group message (empty for a channel). */
   dmUserIds: number[];
+  /** An app's conversation ("ping_team"): read-only. */
+  app: string | null;
 }
 
 const channelMeta = new Map<number, ChannelMeta>();
@@ -54,6 +67,7 @@ const streamListeners = new Set<(changed: number[]) => void>();
 
 const titleOf = (channel: Channel, people: User[]): string => {
   if (channel.type !== 'dm') return `#${channel.name ?? ''}`;
+  if (channel.app === 'ping_team') return 'Ping Team';
   if (channel.dm_user_id === null && channel.dm_user_ids?.length) return groupDmName(channel, people);
 
   const partner = people.find((person) => person.id === channel.dm_user_id);
@@ -82,6 +96,7 @@ export function setChannelRegistry(slug: string, channels: Channel[], people: Us
       muted: !!channel.muted,
       notifyLevel: channel.notify_level ?? 'mentions',
       dmUserIds: channel.dm_user_id !== null && channel.dm_user_id !== undefined ? [channel.dm_user_id] : (channel.dm_user_ids ?? []),
+      app: channel.app ?? null,
     });
   }
 

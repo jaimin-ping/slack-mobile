@@ -17,10 +17,12 @@ import {
 } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import Share from 'react-native-share';
-import { api, ApiError, fileSource, getSession } from '../api';
+import { api, ApiError, fileSource, getSession, User } from '../api';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+import PeoplePickerSheet from '../activity/PeoplePickerSheet';
+import { Extras, getExtras, getMembers, setWorkspaceData } from '../workspaceData';
 
 const errorText = (e: unknown) => (e as Error).message || 'Something went wrong. Try again.';
 
@@ -717,6 +719,377 @@ export function WorkspaceSettingsScreen({ route }: NativeStackScreenProps<RootSt
   );
 }
 
+interface CustomEmojiItem {
+  id: number;
+  name: string;
+  url: string;
+}
+
+const EMOJI_NAME = /^[a-z0-9_-]{2,32}$/;
+const EMOJI_TYPES = ['image/png', 'image/gif', 'image/webp', 'image/jpeg', 'image/jpg'];
+const EMOJI_MAX_BYTES = 256 * 1024;
+
+/** Anyone can add a custom emoji; removing one needs to be its uploader or an admin (the server decides, this just tries and explains a 403). */
+export function CustomEmojiScreen({ route }: NativeStackScreenProps<RootStack, 'CustomEmoji'>) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { slug } = route.params;
+  const base = `/w/${slug}`;
+
+  const [emojis, setEmojis] = useState<CustomEmojiItem[]>(getExtras().emojis);
+  const [refreshing, setRefreshing] = useState(false);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const next = await api<{ members: User[]; extras: Extras }>(base);
+      setWorkspaceData(next.members, next.extras);
+      setEmojis(next.extras.emojis);
+    } catch {
+      // Keep showing what we already have.
+    }
+  }, [base]);
+
+  const clearMessages = () => {
+    setNote(null);
+    setError(null);
+  };
+
+  const add = async () => {
+    clearMessages();
+
+    const typedName = name.trim().toLowerCase();
+    if (!EMOJI_NAME.test(typedName)) {
+      setError('Names use lowercase letters, numbers, - or _, 2 to 32 characters.');
+      return;
+    }
+
+    const result = await launchImageLibrary({ mediaType: 'photo', quality: 1, selectionLimit: 1 });
+    const asset = result.assets?.[0];
+
+    if (result.didCancel || !asset?.uri) return;
+
+    // The same limits the server enforces, checked first so the person gets a clear message.
+    if (asset.type && !EMOJI_TYPES.includes(asset.type.toLowerCase())) {
+      setError('Use a PNG, GIF, JPG or WebP image.');
+      return;
+    }
+    if (asset.fileSize && asset.fileSize > EMOJI_MAX_BYTES) {
+      setError('The image must be 256 KB or smaller.');
+      return;
+    }
+
+    const type = asset.type ?? 'image/png';
+    const form = new FormData();
+    form.append('name', typedName);
+    form.append('image', { uri: asset.uri, name: asset.fileName ?? 'emoji.png', type } as unknown as Blob);
+
+    setBusy(true);
+    try {
+      await api(`${base}/emoji`, 'POST', form);
+      setName('');
+      await reload();
+      setNote(`:${typedName}: added.`);
+    } catch (e) {
+      setError(adminError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = (emoji: CustomEmojiItem) =>
+    Alert.alert('Remove emoji', `:${emoji.name}: will no longer be available.`, [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          clearMessages();
+          try {
+            await api(`${base}/emoji/${emoji.id}`, 'DELETE');
+            await reload();
+          } catch (e) {
+            setError((e as ApiError).status === 403 ? 'You can only remove emoji you added, or ask an admin.' : errorText(e));
+          }
+        },
+      },
+    ]);
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.padded}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          onRefresh={async () => {
+            setRefreshing(true);
+            await reload();
+            setRefreshing(false);
+          }}
+          refreshing={refreshing}
+          tintColor={colors.text}
+        />
+      }
+      style={styles.screen}
+    >
+      {!!note && <Text style={styles.note}>{note}</Text>}
+      {!!error && <Text style={styles.error}>{error}</Text>}
+
+      <Text style={styles.section}>Add custom emoji</Text>
+      <Text style={styles.label}>PNG, GIF, JPG or WebP, up to 256 KB. Use it anywhere as :name:.</Text>
+      <TextInput
+        accessibilityLabel="Emoji name"
+        autoCapitalize="none"
+        autoCorrect={false}
+        onChangeText={setName}
+        placeholder="party-parrot"
+        placeholderTextColor={colors.muted}
+        style={styles.input}
+        value={name}
+      />
+      <Button disabled={busy || !name.trim()} label={busy ? 'Adding…' : 'Choose image & add'} onPress={add} styles={styles} />
+
+      <Text style={styles.section}>Workspace emoji · {emojis.length}</Text>
+      <View style={styles.emojiGrid}>
+        {emojis.map((emoji) => (
+          <View key={emoji.id} style={styles.emojiTile}>
+            <Image source={fileSource(emoji.url)} style={styles.emojiImage} />
+            <Text numberOfLines={1} style={styles.emojiName}>
+              :{emoji.name}:
+            </Text>
+            <Pressable accessibilityLabel={`Remove :${emoji.name}:`} accessibilityRole="button" onPress={() => remove(emoji)}>
+              <Text style={styles.remove}>Remove</Text>
+            </Pressable>
+          </View>
+        ))}
+      </View>
+      {emojis.length === 0 && <Text style={styles.label}>No custom emoji yet.</Text>}
+    </ScrollView>
+  );
+}
+
+interface WorkspaceGroup {
+  id: number;
+  handle: string;
+  member_ids: number[];
+}
+
+const GROUP_HANDLE = /^[a-z0-9-]{2,30}$/;
+const RESERVED_HANDLES = ['channel', 'here', 'everyone'];
+
+/** Admins: @handle groups that notify everyone inside them when mentioned. */
+export function GroupsScreen({ route }: NativeStackScreenProps<RootStack, 'Groups'>) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { slug } = route.params;
+  const base = `/w/${slug}`;
+
+  const [groups, setGroups] = useState<WorkspaceGroup[]>(getExtras().groups);
+  const [members, setMembers] = useState<User[]>(getMembers());
+  const [forbidden, setForbidden] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const [editingNew, setEditingNew] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<WorkspaceGroup | null>(null);
+  const [handle, setHandle] = useState('');
+  const [memberIds, setMemberIds] = useState<number[]>([]);
+  const [showPicker, setShowPicker] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      const next = await api<{ members: User[]; extras: Extras }>(base);
+      setWorkspaceData(next.members, next.extras);
+      setGroups(next.extras.groups);
+      setMembers(next.members);
+      setForbidden(false);
+    } catch (e) {
+      if ((e as ApiError).status === 403) setForbidden(true);
+      else setError(errorText(e));
+    }
+  }, [base]);
+
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const clearMessages = () => {
+    setNote(null);
+    setError(null);
+  };
+
+  const startCreate = () => {
+    clearMessages();
+    setEditingNew(true);
+    setEditingGroup(null);
+    setHandle('');
+    setMemberIds([]);
+  };
+
+  const startEdit = (group: WorkspaceGroup) => {
+    clearMessages();
+    setEditingNew(false);
+    setEditingGroup(group);
+    setHandle(group.handle);
+    setMemberIds(group.member_ids);
+  };
+
+  const cancelEdit = () => {
+    setEditingNew(false);
+    setEditingGroup(null);
+  };
+
+  const save = async () => {
+    const typedHandle = handle.trim().toLowerCase();
+
+    if (!GROUP_HANDLE.test(typedHandle)) {
+      setError('Handles use lowercase letters, numbers or -, 2 to 30 characters.');
+      return;
+    }
+    if (RESERVED_HANDLES.includes(typedHandle)) {
+      setError(`@${typedHandle} is reserved and can't be used.`);
+      return;
+    }
+    if (memberIds.length === 0) {
+      setError('Pick at least one person.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      if (editingGroup) {
+        await api(`${base}/groups/${editingGroup.id}`, 'PATCH', { handle: typedHandle, member_ids: memberIds });
+        setNote(`@${typedHandle} updated.`);
+      } else {
+        await api(`${base}/groups`, 'POST', { handle: typedHandle, member_ids: memberIds });
+        setNote(`@${typedHandle} created.`);
+      }
+      cancelEdit();
+      await reload();
+    } catch (e) {
+      setError(adminError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = (group: WorkspaceGroup) =>
+    Alert.alert('Delete group', `@${group.handle} will no longer work as a mention.`, [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          clearMessages();
+          try {
+            await api(`${base}/groups/${group.id}`, 'DELETE');
+            await reload();
+          } catch (e) {
+            setError(adminError(e));
+          }
+        },
+      },
+    ]);
+
+  if (forbidden) {
+    return (
+      <View style={styles.screen}>
+        <Text style={styles.empty}>Only workspace admins can manage groups.</Text>
+      </View>
+    );
+  }
+
+  const isEditing = editingNew || !!editingGroup;
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.padded}
+      keyboardShouldPersistTaps="handled"
+      refreshControl={
+        <RefreshControl
+          onRefresh={async () => {
+            setRefreshing(true);
+            await reload();
+            setRefreshing(false);
+          }}
+          refreshing={refreshing}
+          tintColor={colors.text}
+        />
+      }
+      style={styles.screen}
+    >
+      {!!note && <Text style={styles.note}>{note}</Text>}
+      {!!error && <Text style={styles.error}>{error}</Text>}
+
+      <Text style={styles.section}>Groups · {groups.length}</Text>
+      <Text style={styles.label}>Mention @handle to notify everyone in the group.</Text>
+
+      {groups.map((group) => (
+        <View key={group.id} style={styles.rowLine}>
+          <View style={styles.grow}>
+            <Text style={styles.title}>@{group.handle}</Text>
+            <Text style={styles.label}>
+              {group.member_ids.length} {group.member_ids.length === 1 ? 'person' : 'people'}
+            </Text>
+          </View>
+          <Pressable accessibilityLabel={`Edit @${group.handle}`} accessibilityRole="button" onPress={() => startEdit(group)}>
+            <Text style={styles.link}>Edit</Text>
+          </Pressable>
+          <Pressable accessibilityLabel={`Delete @${group.handle}`} accessibilityRole="button" onPress={() => remove(group)}>
+            <Text style={styles.remove}>Delete</Text>
+          </Pressable>
+        </View>
+      ))}
+      {groups.length === 0 && <Text style={styles.label}>No groups yet.</Text>}
+
+      {!isEditing && <Button label="New group" onPress={startCreate} styles={styles} />}
+
+      {isEditing && (
+        <View style={styles.fresh}>
+          <Text style={styles.title}>{editingGroup ? `Edit @${editingGroup.handle}` : 'New group'}</Text>
+          <TextInput
+            accessibilityLabel="Group handle"
+            autoCapitalize="none"
+            autoCorrect={false}
+            onChangeText={setHandle}
+            placeholder="design-team"
+            placeholderTextColor={colors.muted}
+            style={styles.input}
+            value={handle}
+          />
+          <Button
+            label={`${memberIds.length} ${memberIds.length === 1 ? 'person' : 'people'} picked — change`}
+            onPress={() => setShowPicker(true)}
+            quiet
+            styles={styles}
+          />
+          <View style={styles.wrapRow}>
+            <Button disabled={saving} label={saving ? 'Saving…' : 'Save'} onPress={save} styles={styles} />
+            <Button label="Cancel" onPress={cancelEdit} quiet styles={styles} />
+          </View>
+        </View>
+      )}
+
+      <PeoplePickerSheet
+        onCancel={() => setShowPicker(false)}
+        onDone={(ids) => {
+          setMemberIds(ids);
+          setShowPicker(false);
+        }}
+        people={members}
+        title="Who's in this group?"
+        value={memberIds}
+        visible={showPicker}
+      />
+    </ScrollView>
+  );
+}
+
 type Styles = ReturnType<typeof createStyles>;
 
 const createStyles = (colors: ThemeColors) =>
@@ -790,4 +1163,8 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 2,
       textTransform: 'capitalize',
     },
+    emojiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+    emojiTile: { alignItems: 'center', backgroundColor: colors.cardBg, borderRadius: 10, gap: 4, padding: 10, width: 84 },
+    emojiImage: { height: 32, width: 32 },
+    emojiName: { color: colors.text, fontSize: 11 },
   });

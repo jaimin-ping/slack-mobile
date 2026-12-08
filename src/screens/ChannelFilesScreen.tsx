@@ -5,7 +5,7 @@ import Ionicons from '../Ionicons';
 import { api, Attachment } from '../api';
 import { openAttachment } from '../files';
 import { RootStack } from '../navigation';
-import { useTheme } from '../ui';
+import { AuthImage, time, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 
 interface Where {
@@ -23,7 +23,7 @@ interface LinkEntry extends Where {
   host: string;
 }
 
-type Tab = 'files' | 'links';
+type Tab = 'files' | 'links' | 'media';
 
 /** Everything shared in one conversation: its files and its links, newest first. */
 export default function ChannelFilesScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'ChannelFiles'>) {
@@ -35,6 +35,9 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
   const [files, setFiles] = useState<FileEntry[] | null>(null);
   const [links, setLinks] = useState<LinkEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Images and videos from the same files list, newest first (already the server's order).
+  const media = useMemo(() => (files ?? []).filter((file) => file.is_image || file.kind === 'video'), [files]);
 
   useEffect(() => {
     api<{ files: FileEntry[]; links: LinkEntry[] }>(`/w/${slug}/c/${channelId}/files-links`)
@@ -55,12 +58,25 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
 
   const meta = (entry: Where) => `${entry.sender} · ${new Date(entry.created_at).toLocaleDateString()}`;
 
+  const openImage = (file: FileEntry) =>
+    navigation.navigate('ImageViewer', {
+      slug,
+      fileId: file.id,
+      fileUrl: file.url,
+      fileName: file.name,
+      userName: file.sender,
+      timestamp: time(file.created_at),
+      sharedIn: `#${title.replace('#', '')}`,
+    });
+
+  const tabLabel: Record<Tab, string> = { files: 'Files', links: 'Links', media: 'Media' };
+
   const header = (
     <>
       <View style={styles.tabs}>
-        {(['files', 'links'] as Tab[]).map((value) => (
+        {(['files', 'links', 'media'] as Tab[]).map((value) => (
           <Pressable key={value} accessibilityRole="tab" onPress={() => setTab(value)} style={[styles.tab, tab === value && styles.tabOn]}>
-            <Text style={[styles.tabText, tab === value && styles.tabTextOn]}>{value === 'files' ? 'Files' : 'Links'}</Text>
+            <Text style={[styles.tabText, tab === value && styles.tabTextOn]}>{tabLabel[value]}</Text>
           </Pressable>
         ))}
       </View>
@@ -72,6 +88,7 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
     return (
       <FlatList
         data={files ?? []}
+        key="files"
         keyExtractor={(item) => String(item.id)}
         ListEmptyComponent={files ? <Text style={styles.empty}>Files shared here show up here.</Text> : undefined}
         ListHeaderComponent={header}
@@ -97,9 +114,46 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
     );
   }
 
+  if (tab === 'media') {
+    return (
+      <FlatList
+        data={media}
+        key="media"
+        keyExtractor={(item) => String(item.id)}
+        ListEmptyComponent={files ? <Text style={styles.empty}>Images and videos shared here show up here.</Text> : undefined}
+        ListHeaderComponent={header}
+        numColumns={3}
+        renderItem={({ item }) => (
+          <Pressable
+            onPress={() => (item.is_image ? openImage(item) : openAttachment(item).catch((e) => Alert.alert('Error', (e as Error).message)))}
+            style={styles.mediaCell}
+          >
+            {item.is_image ? (
+              <AuthImage
+                path={item.url}
+                placeholder={
+                  <View style={styles.mediaPlaceholder}>
+                    <Ionicons name="image-outline" size={24} color={colors.muted} />
+                  </View>
+                }
+                style={styles.mediaThumb}
+              />
+            ) : (
+              <View style={styles.mediaPlaceholder}>
+                <Ionicons name="videocam-outline" size={24} color={colors.muted} />
+              </View>
+            )}
+          </Pressable>
+        )}
+        style={styles.screen}
+      />
+    );
+  }
+
   return (
     <FlatList
       data={links ?? []}
+      key="links"
       keyExtractor={(item) => `${item.message_id}-${item.url}`}
       ListEmptyComponent={links ? <Text style={styles.empty}>Links shared here show up here.</Text> : undefined}
       ListHeaderComponent={header}
@@ -138,4 +192,7 @@ const createStyles = (colors: ThemeColors) =>
     link: { color: colors.accent, fontSize: 13, fontWeight: '600' },
     empty: { color: colors.muted, padding: 24, textAlign: 'center' },
     error: { color: colors.danger, padding: 12 },
+    mediaCell: { aspectRatio: 1, flex: 1 / 3, padding: 2 },
+    mediaThumb: { flex: 1 },
+    mediaPlaceholder: { alignItems: 'center', backgroundColor: colors.soft, flex: 1, justifyContent: 'center' },
   });

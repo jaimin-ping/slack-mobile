@@ -2,10 +2,31 @@ import { useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
 import { getSession, User } from './api';
-import { BuzzReason, REASONS, REPLIES, reasonOf, secondsLeft, sendBuzz, stopBuzz, useBuzz } from './buzz';
+import { BuzzReason, REASONS, REPLIES, reasonOf, secondsLeft, sendBuzz, stopBuzz, useBuzz, watchOnline } from './buzz';
 import { ThemeColors } from './theme';
 import { Avatar, useTheme } from './ui';
 import { getMembers } from './workspaceData';
+
+const ATTENDANCE: Record<string, string> = {
+  lunch: '🍴 At lunch',
+  tea: '☕ Tea break',
+  away: '🙋 Away',
+  out_for_work: '💼 Out for work',
+};
+
+/** A heads-up about someone who may not hear the alert (the same order as the web app); null when nothing is in the way. */
+function heads(person: User, online: Set<number> | null): string | null {
+  if (person.in_dnd) return '🔕 Notifications paused: gets a notification only';
+
+  const state = person.attendance?.state;
+
+  if (person.attendance?.flag) return `${person.attendance.flag.icon} ${person.attendance.flag.label}`;
+  if (state && state !== 'working' && state !== 'off') return ATTENDANCE[state] ?? null;
+  if (state === 'off') return '💤 Checked out';
+  if (online && !online.has(person.id)) return 'Offline: gets a push notification';
+
+  return null;
+}
 
 /**
  * The sender: pick people and a reason, then watch the answers (the same steps as the web app's Buzz dialog).
@@ -38,7 +59,17 @@ export default function BuzzSend({
   const [batch, setBatch] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<string[]>([]);
   const [stopping, setStopping] = useState(false);
+  const [online, setOnline] = useState<Set<number> | null>(null);
   const [, setTick] = useState(0);
+
+  // Who is online right now, for the "Offline: gets a push notification" warning (left out until it is known).
+  useEffect(() => {
+    if (!visible) return;
+
+    setOnline(null);
+
+    return watchOnline(slug, setOnline);
+  }, [visible, slug]);
 
   // Every time it opens it starts fresh, with the conversation's people ready.
   useEffect(() => {
@@ -72,7 +103,7 @@ export default function BuzzSend({
 
     return people
       .filter((person) => !ids.includes(person.id) && (person.name.toLowerCase().includes(needle) || (person.display_name ?? '').toLowerCase().includes(needle)))
-      .slice(0, 5);
+      .slice(0, 6);
   }, [people, ids, query]);
 
   const send = async () => {
@@ -198,13 +229,15 @@ export default function BuzzSend({
                       <Text style={styles.plus}>+</Text>
                     </Pressable>
                   ))}
-                  {chosen
-                    .filter((person) => person.in_dnd)
-                    .map((person) => (
+                  {chosen.map((person) => {
+                    const warning = heads(person, online);
+
+                    return warning ? (
                       <Text key={person.id} style={styles.warn}>
-                        ⚠️ {person.display_name || person.name}: 🔕 notifications paused, gets a notification only
+                        ⚠️ {person.display_name || person.name}: {warning}
                       </Text>
-                    ))}
+                    ) : null;
+                  })}
 
                   <Text style={styles.label}>Why</Text>
                   <View style={styles.reasons}>

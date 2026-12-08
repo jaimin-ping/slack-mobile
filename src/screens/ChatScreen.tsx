@@ -11,6 +11,7 @@ import { useDisplay, withTone } from '../displaySettings';
 import { openAttachment } from '../files';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   FlatList,
   Image,
   ImageStyle,
@@ -30,8 +31,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setActiveChat } from '../activeChat';
 import BuzzNote from '../BuzzNote';
+import { CheckinAlertCard, LeaveCard, LeaveChangeCard, LogChangeCard, NoticeCard, TaskRequestCard } from '../activity/PingTeamCards';
+import { CARD_EVENTS } from '../activity/cardTypes';
+import ActivityTheme from '../activity/ActivityTheme';
 import BuzzSend from '../BuzzSend';
-import { api, Attachment, fileSource, getSession, Message, personName } from '../api';
+import { api, Attachment, fileSource, getSession, Message, personName, User } from '../api';
 import { RootStack } from '../navigation';
 import { listenStream } from '../realtime';
 import EmojiPicker from '../EmojiPicker';
@@ -155,6 +159,16 @@ const AVATAR_GAP = 10;
 
 const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate());
 
+/** The day written by `dayKey`, as a date again. */
+const parseKey = (key: string) => {
+  const [y, m, d] = key.split('-').map(Number);
+
+  return new Date(y, m - 1, d);
+};
+
+/** "2026-11-30": the phone's own calendar day of a moment (sorts as text, oldest first). */
+const dayKey = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+
 /** "Today" / "Yesterday" / "Monday, March 3" for the divider between days. */
 const dayLabel = (value: Date) => {
   const days = Math.round((startOfDay(new Date()).getTime() - startOfDay(value).getTime()) / 86400000);
@@ -168,6 +182,9 @@ const dayLabel = (value: Date) => {
 interface ChannelInfo {
   type: 'public' | 'private' | 'dm';
   dmUser?: { id: number; name: string; avatar_url?: string | null; status_emoji?: string | null };
+  createdByName?: string | null;
+  createdAt?: string | null;
+  description?: string | null;
 }
 
 type Row =
@@ -295,6 +312,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const [body, setBody] = useState('');
   const [files, setFiles] = useState<Upload[]>([]);
   const [selected, setSelected] = useState<Message | null>(null);
+  const [profileUser, setProfileUser] = useState<User | null>(null);
   const [editing, setEditing] = useState<Message | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -319,6 +337,8 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   );
   const [alsoSend, setAlsoSend] = useState(false);
   const [pinnedCount, setPinnedCount] = useState(0);
+  const [channelMenuOpen, setChannelMenuOpen] = useState(false);
+  const [channelMemberCount, setChannelMemberCount] = useState<number | null>(null);
   const [showHeading, setShowHeading] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
@@ -330,6 +350,8 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const [buzzOpen, setBuzzOpen] = useState(false);
   const buzzIds = getChannelMeta(channelId)?.dmUserIds ?? (dmUser ? [dmUser.id] : []);
   const isGuest = getMembers().find((member) => member.id === me?.id)?.role === 'guest';
+  // Ping Team (and any other app) is read-only.
+  const isApp = !!getChannelMeta(channelId)?.app;
   const canBuzz = !parentId && channelInfo?.type === 'dm' && buzzIds.length > 0 && !isGuest;
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState(['', '']);
@@ -531,9 +553,28 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     }
   };
 
+  const openChannelMenu = () => {
+    setChannelMenuOpen(true);
+    if (channelMemberCount === null) {
+      api<{ member_ids: number[] }>(`/w/${slug}/c/${channelId}`)
+        .then((info) => setChannelMemberCount(info.member_ids.length))
+        .catch(() => {});
+    }
+  };
+
   useLayoutEffect(() => {
     navigation.setOptions({
       title: parentId ? 'Thread' : title,
+      headerTitle: parentId
+        ? undefined
+        : () => (
+            <Pressable accessibilityRole="button" onPress={openChannelMenu} style={styles.headerTitleButton}>
+              <Text numberOfLines={1} style={styles.headerTitleText}>
+                {title}
+              </Text>
+              <Ionicons color={colors.text} name="chevron-down" size={16} />
+            </Pressable>
+          ),
       headerRight: parentId
         ? undefined
         : () => (
@@ -569,7 +610,8 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             </View>
           ),
     });
-  }, [navigation, title, parentId, slug, channelId, styles, colors, pinnedCount, canBuzz]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navigation, title, parentId, slug, channelId, styles, colors, pinnedCount, canBuzz, channelMemberCount]);
 
   const load = useCallback(async () => {
     try {
@@ -595,6 +637,21 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         // Set channel info if available from API
         if (data.channel_type && !channelInfo) {
           setChannelInfo({ type: data.channel_type, dmUser: data.dm_user });
+
+          // Empty channel: fetch who created it and when, and its description, for the intro card.
+          if (data.channel_type !== 'dm' && data.messages.length === 0 && !data.hasMore) {
+            api<{ created_by_name?: string | null; created_at?: string | null; description?: string | null }>(
+              `/w/${slug}/c/${channelId}`
+            )
+              .then((info) =>
+                setChannelInfo((current) =>
+                  current
+                    ? { ...current, createdByName: info.created_by_name, createdAt: info.created_at, description: info.description }
+                    : current
+                )
+              )
+              .catch(() => {});
+          }
         }
 
         api(`/w/${slug}/c/${channelId}/read`, 'POST').catch(() => {});
@@ -611,6 +668,13 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   // Scroll to first unread message after messages load
   useEffect(() => {
     if (!firstUnreadId || messages.length === 0 || parentId) return;
+
+    // An app's conversation (Ping Team: leave, late coming, tasks...) opens on the newest cards; the older ones load as you scroll up.
+    if (getChannelMeta(channelId)?.app) {
+      setFirstUnreadId(null);
+
+      return;
+    }
 
     // Find the index of the unread divider in the reversed rows
     const rowsForScroll = buildRows(messagesRef.current, firstUnreadId).reverse();
@@ -630,7 +694,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         }, 2000); // Keep divider visible for 2 seconds after scroll
       }, 300);
     }
-  }, [firstUnreadId, messages.length, parentId]); // Use messages.length to avoid re-triggering on message updates
+  }, [firstUnreadId, messages.length, parentId, channelId]); // Use messages.length to avoid re-triggering on message updates
 
   const add = useCallback(
     (message: Message) =>
@@ -686,6 +750,20 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     return () => stops.forEach((stop) => stop());
   }, [add, belongsHere, channelId, me?.id, parentId, slug]);
 
+  // An app's conversation (Ping Team) shows today first; earlier days are added one day at a time ("Show earlier", or scrolling up).
+  const [dayFloor, setDayFloor] = useState(() => dayKey(new Date()));
+  const appDays = isApp && !parentId;
+  const shown = useMemo(() => (appDays ? messages.filter((message) => dayKey(new Date(message.created_at)) >= dayFloor) : messages), [appDays, messages, dayFloor]);
+  // The newest day before the one shown that is already loaded (null: nothing earlier is loaded yet).
+  const earlierDay = useMemo(() => {
+    if (!appDays) return null;
+
+    const before = messages.map((message) => dayKey(new Date(message.created_at))).filter((day) => day < dayFloor);
+
+    return before.length ? before.reduce((a, b) => (a > b ? a : b)) : null;
+  }, [appDays, messages, dayFloor]);
+  const userScrolled = useRef(false);
+
   // "Jump to…": load older pages until the day is in the list, then scroll to its first message and flash it.
   const [dayMenu, setDayMenu] = useState(false);
   const [datePrompt, setDatePrompt] = useState(false);
@@ -718,6 +796,13 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       setMessages(list);
       setHasMore(more);
 
+      // The day it lands on has to be shown.
+      if (appDays) {
+        const first = landing ?? list[0];
+
+        if (first) setDayFloor((current) => (dayKey(new Date(first.created_at)) < current ? dayKey(new Date(first.created_at)) : current));
+      }
+
       if (landing) {
         jumpTarget.current = landing.id;
         setHighlightId(landing.id);
@@ -735,7 +820,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     const id = jumpTarget.current;
     if (id === null) return;
 
-    const index = buildRows(messages, null, null, undefined, true, !!parentId)
+    const index = buildRows(shown, null, null, undefined, true, !!parentId)
       .reverse()
       .findIndex((row) => row.kind === 'message' && row.message.id === id);
 
@@ -744,14 +829,72 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     jumpTarget.current = null;
     setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 }), 300);
     setTimeout(() => setHighlightId(null), 3000);
-  }, [messages, parentId]);
+  }, [shown, parentId]);
+
+  // The list asks for older messages as it nears the top, possibly twice before the first answer: one page at a time.
+  const loadingOlder = useRef(false);
+
+  // An app's conversation: show the next earlier day, loading older pages first when that day is not loaded yet.
+  const showEarlier = async () => {
+    if (loadingOlder.current) return;
+
+    let list = messages;
+    let more = hasMore;
+    const earlier = (items: Message[]) => {
+      const before = items.map((message) => dayKey(new Date(message.created_at))).filter((day) => day < dayFloor);
+
+      return before.length ? before.reduce((a, b) => (a > b ? a : b)) : null;
+    };
+    let next = earlier(list);
+
+    if (!next && more && list[0]) {
+      loadingOlder.current = true;
+
+      try {
+        // A few pages at most: a day with very many cards can take more than one.
+        for (let page = 0; page < 10 && !next && more && list[0]; page += 1) {
+          const data = await api<{ messages: Message[]; hasMore: boolean }>(`${base}?before=${list[0].id}`);
+
+          list = [...data.messages.filter((message) => !list.some((shown) => shown.id === message.id)), ...list];
+          more = data.hasMore;
+          next = earlier(list);
+        }
+
+        setMessages((current) => [...list.filter((message) => !current.some((shown) => shown.id === message.id)), ...current]);
+        setHasMore(more);
+      } catch {
+        // Tapping again tries once more.
+      } finally {
+        loadingOlder.current = false;
+      }
+    }
+
+    if (next) setDayFloor(next);
+  };
 
   const loadOlder = async () => {
-    if (!hasMore || parentId || !messages[0]) return;
+    if (appDays) {
+      // Only after the person scrolled: a short list of today's cards would otherwise open the earlier days by itself.
+      if (userScrolled.current) await showEarlier();
 
-    const data = await api<{ messages: Message[]; hasMore: boolean }>(`${base}?before=${messages[0].id}`);
-    setMessages((current) => [...data.messages, ...current]);
-    setHasMore(data.hasMore);
+      return;
+    }
+
+    if (!hasMore || parentId || !messages[0] || loadingOlder.current) return;
+
+    loadingOlder.current = true;
+
+    try {
+      const data = await api<{ messages: Message[]; hasMore: boolean }>(`${base}?before=${messages[0].id}`);
+
+      // A message that is already on screen is not added again.
+      setMessages((current) => [...data.messages.filter((message) => !current.some((shown) => shown.id === message.id)), ...current]);
+      setHasMore(data.hasMore);
+    } catch {
+      // Scrolling up again tries once more.
+    } finally {
+      loadingOlder.current = false;
+    }
   };
 
   const submit = async () => {
@@ -1114,6 +1257,9 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
 
   /** "Name joined #ops." as a grey line; the optional body adds who did it ("Added by Jaimin"). */
   const renderEvent = (message: Message) => {
+    // Only join / leave / removed lines are drawn like this; the Ping Team cards have their own renderer.
+    if (message.event !== 'joined' && message.event !== 'left' && message.event !== 'removed') return null;
+
     const verb = message.event === 'joined' ? 'joined' : message.event === 'left' ? 'left' : 'was removed from';
     const where = title.startsWith('#') ? title : `#${title}`;
 
@@ -1233,7 +1379,32 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       </View>
     ) : null;
 
-  const renderMessage = (message: Message, grouped: boolean) => message.event === 'buzz' ? renderBuzz(message) : message.event ? renderEvent(message) : (
+  // A Ping Team card (leave, late coming, task request, time fix, not checked in): who sent it and when, then the card.
+  const renderCard = (message: Message) => {
+    const meIdNow = me?.id ?? 0;
+    const card =
+      message.event === 'leave' && message.leave ? <LeaveCard leave={message.leave} meId={meIdNow} slug={slug} />
+      : message.event === 'leavechange' && message.leavechange ? <LeaveChangeCard change={message.leavechange} meId={meIdNow} slug={slug} />
+      : message.event === 'notice' && message.notice ? <NoticeCard meId={meIdNow} notice={message.notice} />
+      : message.event === 'taskreq' && message.taskreq ? <TaskRequestCard ask={message.taskreq} meId={meIdNow} />
+      : message.event === 'logchange' && message.logchange ? <LogChangeCard change={message.logchange} meId={meIdNow} slug={slug} />
+      : message.event === 'attn' && message.attn ? <CheckinAlertCard alert={message.attn} />
+      : null;
+
+    // The thing it is about was deleted: nothing to show.
+    if (!card) return null;
+
+    return (
+      <View style={styles.cardRow}>
+        <Text style={styles.cardMeta}>
+          <Text style={styles.cardFrom}>Ping Team</Text> · {time(message.created_at)}
+        </Text>
+        <ActivityTheme>{card}</ActivityTheme>
+      </View>
+    );
+  };
+
+  const renderMessage = (message: Message, grouped: boolean) => message.event === 'buzz' ? renderBuzz(message) : message.event && CARD_EVENTS.includes(message.event) ? renderCard(message) : message.event ? renderEvent(message) : (
     <Pressable
       accessibilityHint="Opens message actions"
       disabled={message.removed}
@@ -1245,11 +1416,19 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         (highlightId === message.id || (!!parentId && message.id === parentId)) && styles.messageHighlight,
       ]}
     >
-      {grouped ? <View style={styles.avatarSpacer} /> : <Avatar user={message.user} size={avatarSize} />}
+      {grouped ? (
+        <View style={styles.avatarSpacer} />
+      ) : (
+        <Pressable accessibilityHint="View profile" onPress={() => setProfileUser(message.user)}>
+          <Avatar user={message.user} size={avatarSize} />
+        </Pressable>
+      )}
       <View style={styles.messageBody}>
         {!grouped && (
           <View style={styles.meta}>
-            <Text style={styles.author}>{personName(message.user)}</Text>
+            <Pressable accessibilityHint="View profile" onPress={() => setProfileUser(message.user)}>
+              <Text style={styles.author}>{personName(message.user)}</Text>
+            </Pressable>
             {message.is_bot && <Text style={styles.appBadge}>APP</Text>}
             <Text style={styles.time}>{time(message.created_at)}</Text>
           </View>
@@ -1284,7 +1463,9 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         ) : TENOR_GIF.test(message.body) ? (
           <Image resizeMode="contain" source={{ uri: message.body.trim() }} style={styles.gifMessage} />
         ) : (
-          !!message.body && <RichText text={message.poll ? message.poll.question : message.body} />
+          !!message.body && (
+            <RichText onLongPress={() => setSelected(message)} text={message.poll ? message.poll.question : message.body} />
+          )
         )}
 
         {!message.removed && !message.huddle && renderPoll(message)}
@@ -1293,7 +1474,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         {message.cards.map((card, index) => (
           <View key={index} style={[styles.card, { borderLeftColor: card.color }]}>
             {!!card.title && <Text style={styles.cardTitle}>{card.title}</Text>}
-            {!!card.text && <RichText text={card.text} />}
+            {!!card.text && <RichText onLongPress={() => setSelected(message)} text={card.text} />}
             {card.fields.map((field, fieldIndex) => (
               <Text key={fieldIndex} style={styles.field}>
                 <Text style={styles.cardTitle}>{field.title}: </Text>
@@ -1424,8 +1605,32 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               <Text style={styles.conversationDesc}>
                 {info.type === 'dm'
                   ? `This is the very beginning of your group conversation with ${displayName.replace(/^#/, '')}.`
+                  : info.createdByName
+                  ? `${info.createdByName} created this channel on ${info.createdAt ? new Date(info.createdAt).toLocaleDateString() : 'an earlier date'}. This is the very beginning of the ${channelTitle} channel.`
                   : `This is the very beginning of the ${channelTitle} channel.`}
               </Text>
+              {info.type !== 'dm' && (
+                <View style={styles.conversationActions}>
+                  {!info.description && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => navigation.navigate('EditChannelDetails', { slug, channelId, title })}
+                      style={styles.conversationActionRow}
+                    >
+                      <Ionicons name="pencil-outline" size={18} color={colors.textSecondary} />
+                      <Text style={styles.conversationActionText}>Add description</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('AddChannelPeople', { slug, channelId, title })}
+                    style={styles.conversationActionRow}
+                  >
+                    <Ionicons name="person-add-outline" size={18} color={colors.textSecondary} />
+                    <Text style={styles.conversationActionText}>Add people</Text>
+                  </Pressable>
+                </View>
+              )}
             </>
           )}
         </View>
@@ -1437,8 +1642,8 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
 
   // The list is inverted, so the newest row has to come first.
   const rows = useMemo(
-    () => buildRows(messages, firstUnreadId, parentId ? null : channelInfo, title, hasMore, !!parentId).reverse(),
-    [messages, firstUnreadId, channelInfo, title, hasMore, parentId]
+    () => buildRows(shown, firstUnreadId, parentId ? null : channelInfo, title, hasMore || earlierDay !== null, !!parentId).reverse(),
+    [shown, firstUnreadId, channelInfo, title, hasMore, earlierDay, parentId]
   );
 
   const canEdit = selected && !selected.is_bot && selected.user.id === me?.id;
@@ -1459,6 +1664,23 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         keyboardShouldPersistTaps="handled"
         keyExtractor={(item) => item.key}
         onEndReached={loadOlder}
+        onEndReachedThreshold={appDays ? 0.5 : 2}
+        onScrollBeginDrag={() => {
+          userScrolled.current = true;
+        }}
+        // The top of the list (it is inverted): an app's conversation says if today is empty and offers the earlier days.
+        ListFooterComponent={
+          appDays ? (
+            <View style={styles.earlierBox}>
+              {shown.length === 0 && <Text style={styles.earlierNote}>Nothing new today.</Text>}
+              {(earlierDay !== null || hasMore) && (
+                <Pressable accessibilityRole="button" onPress={showEarlier} style={styles.earlierBtn}>
+                  <Text style={styles.earlierText}>{earlierDay ? `Show earlier · ${dayLabel(parseKey(earlierDay))}` : 'Show earlier activity'}</Text>
+                </Pressable>
+              )}
+            </View>
+          ) : undefined
+        }
         renderItem={renderRow}
         onScrollToIndexFailed={(info) => {
           // If scroll fails (item not yet rendered), wait and retry
@@ -1641,6 +1863,12 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
 
       {/* Slack keeps the composer as one slim pill until you tap it, then opens it
           into a text area with its tool row underneath. */}
+      {/* Ping Team (and any other app) is read-only: there is nobody to answer. */}
+      {isApp ? (
+        <View style={[styles.appNote, { paddingBottom: 14 + (keyboardUp ? 0 : bottomInset) }]}>
+          <Text style={styles.appNoteText}>Sending messages to this app has been turned off.</Text>
+        </View>
+      ) : (
       <View
         style={[
           styles.composer,
@@ -1681,6 +1909,11 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             value={body}
           />
 
+          {!expanded && (
+            <Pressable accessibilityLabel="Record audio clip" onPress={recordAudio} style={styles.plusFilled}>
+              <Ionicons name="mic-outline" size={20} color={colors.textSecondary} />
+            </Pressable>
+          )}
         </View>
 
         {expanded && (
@@ -1727,9 +1960,199 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
           </View>
         )}
       </View>
+      )}
 
       {/* Photos and files live behind the + button, the way Slack hides them. */}
       {canBuzz && <BuzzSend channelId={channelId} initialIds={buzzIds} onClose={() => setBuzzOpen(false)} slug={slug} visible={buzzOpen} />}
+
+      <Modal animationType="fade" onRequestClose={() => setChannelMenuOpen(false)} transparent visible={channelMenuOpen}>
+        <Pressable onPress={() => setChannelMenuOpen(false)} style={styles.channelMenuBackdrop}>
+          <Pressable style={[styles.channelMenuSheet, { marginTop: headerHeight }]}>
+            <View style={styles.channelMenuHeader}>
+              <View style={styles.channelMenuIcon}>
+                <Ionicons
+                  color={colors.textSecondary}
+                  name={channelInfo?.type === 'private' ? 'lock-closed' : channelInfo?.type === 'dm' ? 'people' : 'grid'}
+                  size={18}
+                />
+              </View>
+              <View style={styles.grow}>
+                <Text numberOfLines={1} style={styles.channelMenuTitle}>
+                  {title}
+                </Text>
+                {channelMemberCount !== null && (
+                  <Text style={styles.channelMenuSubtitle}>
+                    {channelMemberCount} {channelMemberCount === 1 ? 'member' : 'members'}
+                  </Text>
+                )}
+              </View>
+            </View>
+
+            <View style={styles.channelMenuQuickRow}>
+              <Pressable
+                onPress={() => {
+                  setChannelMenuOpen(false);
+                  navigation.navigate('AddChannelPeople', { slug, channelId, title });
+                }}
+                style={styles.channelMenuQuickButton}
+              >
+                <Ionicons color={colors.text} name="person-add-outline" size={20} />
+                <Text style={styles.channelMenuQuickText}>Add</Text>
+              </Pressable>
+              <Pressable onPress={() => setChannelMenuOpen(false)} style={styles.channelMenuQuickButton}>
+                <Ionicons color={colors.text} name="star-outline" size={20} />
+                <Text style={styles.channelMenuQuickText}>Star</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setChannelMenuOpen(false);
+                  navigation.navigate('Search', { slug });
+                }}
+                style={styles.channelMenuQuickButton}
+              >
+                <Ionicons color={colors.text} name="search" size={20} />
+                <Text style={styles.channelMenuQuickText}>Search</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.channelMenuDivider} />
+
+            <Pressable onPress={() => setChannelMenuOpen(false)} style={[styles.channelMenuAction, styles.channelMenuActionSelected]}>
+              <Ionicons color={colors.textBright} name="chatbubble" size={20} />
+              <Text style={[styles.actionText, styles.channelMenuActionSelectedText]}>Messages</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setChannelMenuOpen(false);
+                navigation.navigate('Credentials', { slug, channelId, title });
+              }}
+              style={styles.channelMenuAction}
+            >
+              <Ionicons color={colors.textSecondary} name="document-text-outline" size={20} />
+              <Text style={styles.actionText}>Credentials</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setChannelMenuOpen(false);
+                navigation.navigate('ChannelFiles', { slug, channelId, title });
+              }}
+              style={styles.channelMenuAction}
+            >
+              <Ionicons color={colors.textSecondary} name="folder-outline" size={20} />
+              <Text style={styles.actionText}>Files & links</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setChannelMenuOpen(false);
+                navigation.navigate('ChannelMembers', { slug, channelId, title });
+              }}
+              style={styles.channelMenuAction}
+            >
+              <Ionicons color={colors.textSecondary} name="people-outline" size={20} />
+              <Text style={[styles.actionText, styles.grow]}>Members</Text>
+              {channelMemberCount !== null && <Text style={styles.channelMenuAccessory}>{channelMemberCount}</Text>}
+              <Ionicons color={colors.textSecondary} name="chevron-forward" size={18} />
+            </Pressable>
+            <View style={styles.channelMenuActionDisabled}>
+              <Pressable disabled onPress={() => {}} style={styles.channelMenuAction}>
+                <Ionicons color={colors.textSecondary} name="apps-outline" size={20} />
+                <Text style={[styles.actionText, styles.grow]}>Agents & Apps</Text>
+                <Ionicons color={colors.textSecondary} name="chevron-forward" size={18} />
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={() => {
+                setChannelMenuOpen(false);
+                navigation.navigate('ChannelNotifications', { slug, channelId, title });
+              }}
+              style={styles.channelMenuAction}
+            >
+              <Ionicons color={colors.textSecondary} name="notifications-outline" size={20} />
+              <Text style={[styles.actionText, styles.grow]}>Notifications</Text>
+              <Text style={styles.channelMenuAccessory}>All new posts</Text>
+              <Ionicons color={colors.textSecondary} name="chevron-forward" size={18} />
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setChannelMenuOpen(false);
+                if (channelInfo?.type === 'dm') navigation.navigate('ChannelInfo', { slug, channelId, title, tab: 'about' });
+                else navigation.navigate('ChannelSettings', { slug, channelId, title });
+              }}
+              style={styles.channelMenuAction}
+            >
+              <Ionicons color={colors.textSecondary} name="settings-outline" size={20} />
+              <Text style={[styles.actionText, styles.grow]}>Settings & details</Text>
+              <Ionicons color={colors.textSecondary} name="chevron-forward" size={18} />
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <Modal animationType="fade" onRequestClose={() => setProfileUser(null)} transparent visible={!!profileUser}>
+        <Pressable onPress={() => setProfileUser(null)} style={styles.backdrop}>
+          <Pressable style={styles.sheet}>
+            {profileUser && (
+              <>
+                <View style={styles.profilePopupHead}>
+                  <Avatar user={profileUser} size={64} />
+                  <View style={styles.profilePopupInfo}>
+                    <Text numberOfLines={1} style={styles.profilePopupName}>
+                      {personName(profileUser)}
+                    </Text>
+                    {!!profileUser.title && (
+                      <Text numberOfLines={1} style={styles.profilePopupTitle}>
+                        {profileUser.title}
+                      </Text>
+                    )}
+                    {!!(profileUser.status_emoji || profileUser.status_text) && (
+                      <Text numberOfLines={1} style={styles.profilePopupTitle}>
+                        {profileUser.status_emoji ? `${profileUser.status_emoji} ` : ''}
+                        {profileUser.status_text}
+                      </Text>
+                    )}
+                  </View>
+                </View>
+                <View style={styles.channelMenuDivider} />
+                {profileUser.id !== me?.id && (
+                  <Pressable
+                    onPress={async () => {
+                      const person = profileUser;
+                      setProfileUser(null);
+                      try {
+                        const { channel_id } = await api<{ channel_id: number }>(`/w/${slug}/dm/${person.id}`, 'POST');
+                        navigation.navigate('Chat', {
+                          slug,
+                          channelId: channel_id,
+                          title: personName(person),
+                          channelType: 'dm',
+                          dmUser: { id: person.id, name: person.name, avatar_url: person.avatar_url, status_emoji: person.status_emoji },
+                        });
+                      } catch (e) {
+                        Alert.alert('Error', (e as Error).message || 'Could not open the conversation');
+                      }
+                    }}
+                    style={styles.action}
+                  >
+                    <Ionicons color={colors.textSecondary} name="chatbubble-outline" size={20} />
+                    <Text style={styles.actionText}>Message</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => {
+                    const userId = profileUser.id;
+                    setProfileUser(null);
+                    navigation.navigate('UserProfile', { slug, userId });
+                  }}
+                  style={styles.action}
+                >
+                  <Ionicons color={colors.textSecondary} name="person-outline" size={20} />
+                  <Text style={styles.actionText}>View full profile</Text>
+                </Pressable>
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <Modal animationType="fade" onRequestClose={() => setAttaching(false)} transparent visible={attaching}>
         <Pressable onPress={() => setAttaching(false)} style={styles.backdrop}>
@@ -2355,6 +2778,42 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
   StyleSheet.create({
     screen: { backgroundColor: colors.messageBg, flex: 1 },
     headerLinks: { alignItems: 'center', flexDirection: 'row', gap: 16 },
+    headerTitleButton: { alignItems: 'center', flexDirection: 'row', gap: 4, maxWidth: 220 },
+    headerTitleText: { color: colors.text, fontSize: 17, fontWeight: '700' },
+
+    // The channel-name menu (Slack's "Add / Star / Search" + sections list), opened by tapping the header title.
+    grow: { flex: 1, minWidth: 0 },
+    channelMenuHeader: { alignItems: 'center', flexDirection: 'row', gap: 10, marginBottom: 12, paddingHorizontal: 16 },
+    channelMenuIcon: { alignItems: 'center', backgroundColor: colors.soft, borderRadius: 8, height: 36, justifyContent: 'center', width: 36 },
+    channelMenuTitle: { color: colors.text, flexShrink: 1, fontSize: 17, fontWeight: '800' },
+    channelMenuSubtitle: { color: colors.textSecondary, fontSize: 13 },
+    channelMenuQuickRow: { flexDirection: 'row', gap: 10, marginBottom: 16, paddingHorizontal: 16 },
+    channelMenuQuickButton: {
+      alignItems: 'center',
+      borderColor: colors.line,
+      borderRadius: 10,
+      borderWidth: 1,
+      flex: 1,
+      flexDirection: 'row',
+      gap: 8,
+      justifyContent: 'center',
+      paddingVertical: 12,
+    },
+    channelMenuQuickText: { color: colors.text, fontSize: 15, fontWeight: '700' },
+    channelMenuDivider: { backgroundColor: colors.line, height: StyleSheet.hairlineWidth, marginVertical: 4 },
+    channelMenuAction: { alignItems: 'center', flexDirection: 'row', gap: 18, paddingHorizontal: 16, paddingVertical: 15 },
+    channelMenuActionDisabled: { opacity: 0.4 },
+    channelMenuActionSelected: { backgroundColor: colors.accent },
+    channelMenuActionSelectedText: { color: colors.textBright },
+    channelMenuAccessory: { color: colors.textSecondary, fontSize: 14 },
+    // Anchored right below the header, like Slack's own channel-name dropdown, instead of a bottom sheet.
+    channelMenuBackdrop: { backgroundColor: 'rgba(0,0,0,0.45)', flex: 1 },
+    channelMenuSheet: { backgroundColor: colors.dark, borderRadius: 16, marginHorizontal: 8, paddingVertical: 16 },
+    profilePopupHead: { alignItems: 'center', flexDirection: 'row', gap: 14 },
+    profilePopupInfo: { flex: 1 },
+    profilePopupName: { color: colors.text, fontSize: 18, fontWeight: '800' },
+    profilePopupTitle: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },
+
 
     // Day divider: a centred label on a hairline, the way Slack breaks up a channel.
     dayRow: { alignItems: 'center', flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
@@ -2419,6 +2878,25 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
       color: colors.textSecondary,
       textAlign: 'left',
     },
+    conversationActions: {
+      marginTop: 12,
+      alignSelf: 'stretch',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: colors.line,
+    },
+    conversationActionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingVertical: 12,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.line,
+    },
+    conversationActionText: {
+      fontSize: 15,
+      fontWeight: '600',
+      color: colors.accent,
+    },
 
     // A message opens a block; a grouped one tucks under it with no avatar or name.
     message: {
@@ -2479,6 +2957,15 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
     alsoHeader: { color: colors.muted, fontSize: 12, marginBottom: 2 },
     eventRow: { paddingHorizontal: 16, paddingVertical: 6 },
     buzzRow: { paddingHorizontal: 16, paddingVertical: 4 },
+    earlierBox: { alignItems: 'center', gap: 8, paddingVertical: 14 },
+    earlierNote: { color: colors.muted, fontSize: 14 },
+    earlierBtn: { borderColor: colors.line, borderRadius: 18, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 8 },
+    earlierText: { color: colors.action, fontSize: 14, fontWeight: '700' },
+    cardRow: { gap: 6, paddingHorizontal: 16, paddingVertical: 8 },
+    cardMeta: { color: colors.muted, fontSize: 12 },
+    cardFrom: { color: colors.textSecondary, fontWeight: '800' },
+    appNote: { alignItems: 'center', borderTopColor: colors.line, borderTopWidth: 1, paddingHorizontal: 16, paddingTop: 14 },
+    appNoteText: { color: colors.muted, fontSize: 14, textAlign: 'center' },
     eventText: { color: colors.muted, fontSize: 13, textAlign: 'center' },
     huddleCard: { backgroundColor: colors.cardBg, borderColor: colors.line, borderRadius: 8, borderWidth: 1, marginTop: 2, padding: 10 },
     huddleTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },

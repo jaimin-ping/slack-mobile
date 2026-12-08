@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug builds only: lets `adb shell am broadcast` ring a test buzz, so the screen-off behaviour can be checked
+             without a real push. It is not part of release builds. -->
+        <receiver android:name=".BuzzDebugReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="com.pingslack.mobile.TEST_BUZZ" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
