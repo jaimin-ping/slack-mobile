@@ -63,6 +63,7 @@ import { loadDisplaySettings } from './src/displaySettings';
 import IncomingHuddle from './src/IncomingHuddle';
 import { getChannelMeta, resetWorkspaceData } from './src/workspaceData';
 import { ThemeProvider, useTheme } from './src/ui';
+import TopLoadingBar from './src/components/TopLoadingBar';
 
 const Stack = createNativeStackNavigator<RootStack>();
 const navigation = createNavigationContainerRef<RootStack>();
@@ -167,7 +168,7 @@ function AppContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** After this account is gone (signed out or kicked off): pick up a parked one if there is one, Slack-desktop style, otherwise show sign-in. */
+  /** After this account is gone (signed out or kicked off): pick up a parked one if there is one, Chat-desktop style, otherwise show sign-in. */
   const resumeAnotherAccountOrSignOut = async (notice: string | null) => {
     const [first] = await getParkedAccounts();
     const resumed = first ? await activateParkedAccount(first.user.id) : null;
@@ -199,6 +200,7 @@ function AppContent() {
   if (!ready || !initialRoute) {
     return (
       <View style={{ alignItems: 'center', backgroundColor: themeColors.dark, flex: 1, justifyContent: 'center' }}>
+        <TopLoadingBar />
         <ActivityIndicator color="#fff" />
       </View>
     );
@@ -208,6 +210,7 @@ function AppContent() {
     return (
       <>
         <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+        <TopLoadingBar />
         <LoginScreen notice={loginNotice} onSignedIn={start} />
       </>
     );
@@ -216,6 +219,7 @@ function AppContent() {
   return (
     <NavigationContainer ref={navigation} theme={navigationTheme}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+      <TopLoadingBar />
       <IncomingHuddle
         onJoin={(ring, choice) => {
           if (navigation.isReady()) {

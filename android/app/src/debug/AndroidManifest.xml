@@ -4,7 +4,7 @@
              without a real push. It is not part of release builds. -->
         <receiver android:name=".BuzzDebugReceiver" android:exported="true">
             <intent-filter>
-                <action android:name="com.pingslack.mobile.TEST_BUZZ" />
+                <action android:name="com.pingchat.mobile.TEST_BUZZ" />
             </intent-filter>
         </receiver>
     </application>

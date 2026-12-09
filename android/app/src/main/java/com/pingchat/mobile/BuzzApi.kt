@@ -1,4 +1,4 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 import android.content.Context
 import android.util.Log
@@ -73,7 +73,7 @@ object BuzzApi {
 
   /** Finds this person's buzz in the batch (the push only knows the batch) and sends the reply. Call it off the main thread. */
   fun answer(context: Context, slug: String?, batch: String, reply: String): Result {
-    val login = login(context.applicationContext) ?: return Result.Failed("Open Ping Slack and sign in first")
+    val login = login(context.applicationContext) ?: return Result.Failed("Open Ping Chat and sign in first")
 
     return try {
       val slugs = if (!slug.isNullOrBlank()) {
@@ -91,7 +91,7 @@ object BuzzApi {
       for (workspace in slugs) {
         val (code, text) = call(login, "GET", "/w/$workspace/buzzes")
 
-        if (code == 401) return Result.Failed("Please sign in again in Ping Slack")
+        if (code == 401) return Result.Failed("Please sign in again in Ping Chat")
         if (code !in 200..299) continue
 
         val lists = JSONObject(text)

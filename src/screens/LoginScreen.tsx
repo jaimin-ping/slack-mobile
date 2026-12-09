@@ -114,7 +114,7 @@ export default function LoginScreen({ onSignedIn, notice }: { onSignedIn: (sessi
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.screen}>
       <View style={styles.card}>
-        <Text style={styles.title}>Ping Slack</Text>
+        <Text style={styles.title}>Ping Chat</Text>
 
         <Text style={styles.label}>Email</Text>
         <TextInput

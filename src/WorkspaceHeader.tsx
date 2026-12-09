@@ -2,11 +2,12 @@ import { useFocusEffect } from '@react-navigation/native';
 import { ReactNode, useCallback } from 'react';
 import { StatusBar, StyleProp, ViewStyle } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
+import { setHeaderOffset } from './headerOffset';
 import UpdateBanner from './UpdateBanner';
 import { useTheme } from './ui';
 
 /**
- * The workspace bar at the top of every tab. Slack paints it with a diagonal
+ * The workspace bar at the top of every tab. Chat paints it with a diagonal
  * gradient rather than a flat colour, so the tabs share this one component.
  *
  * It reaches up behind the status bar, so while a tab is on screen the status
@@ -36,6 +37,7 @@ export default function WorkspaceHeader({
       end={{ x: 1, y: 1 }}
       start={{ x: 0, y: 0 }}
       style={style}
+      onLayout={(event) => setHeaderOffset(event.nativeEvent.layout.height)}
     >
       {children}
       <UpdateBanner />

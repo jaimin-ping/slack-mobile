@@ -260,7 +260,7 @@ export function InvitesScreen({ route }: NativeStackScreenProps<RootStack, 'Invi
 
   const share = async (url: string) => {
     try {
-      await Share.open({ message: `Join us on Ping Slack: ${url}`, failOnCancel: false });
+      await Share.open({ message: `Join us on Ping Chat: ${url}`, failOnCancel: false });
     } catch (e) {
       Alert.alert('Could not share', errorText(e));
     }

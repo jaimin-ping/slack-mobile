@@ -5,7 +5,7 @@ import { storage } from './storage';
 /**
  * Some phones (OPPO, Xiaomi, Samsung, ...) put an app to sleep when the screen turns off, and a sleeping app cannot ring
  * a buzz or call. Every app has this problem, so the app explains it once, and opens the exact phone settings page where
- * the person can switch it off for Ping Slack. It is also available any time from Notifications.
+ * the person can switch it off for Ping Chat. It is also available any time from Notifications.
  */
 const PROMPTED_KEY = 'background_setup_prompted';
 
@@ -61,8 +61,8 @@ export async function runBuzzSetup(): Promise<void> {
 
   if (setup.batteryRestricted) {
     const go = await ask(
-      'Let Ping Slack run in the background',
-      'To ring a buzz or a call while your screen is off, Ping Slack must not be limited by battery saving. Tap Allow on the next screen.',
+      'Let Ping Chat run in the background',
+      'To ring a buzz or a call while your screen is off, Ping Chat must not be limited by battery saving. Tap Allow on the next screen.',
       'Open settings',
     );
 
@@ -76,7 +76,7 @@ export async function runBuzzSetup(): Promise<void> {
   if (setup.makerSettings) {
     const go = await ask(
       'One more phone setting',
-      'Your phone also puts apps to sleep when the screen turns off. On the next screen, allow Ping Slack to run in the background (auto-start / no restrictions).',
+      'Your phone also puts apps to sleep when the screen turns off. On the next screen, allow Ping Chat to run in the background (auto-start / no restrictions).',
       'Open settings',
     );
 
@@ -90,7 +90,7 @@ export async function runBuzzSetup(): Promise<void> {
   // With the phone in use, a buzz can only open full screen over other apps if this is allowed.
   const overlay = await ask(
     'Show buzzes over other apps',
-    'To open a buzz full screen even while you are using another app, find Ping Slack in the next list and allow "Display over other apps".',
+    'To open a buzz full screen even while you are using another app, find Ping Chat in the next list and allow "Display over other apps".',
     'Open settings',
   );
 

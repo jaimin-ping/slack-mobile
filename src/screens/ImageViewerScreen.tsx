@@ -67,7 +67,7 @@ export default function ImageViewerScreen({
     }
   };
 
-  const handleShareInSlack = () => {
+  const handleShareInChat = () => {
     setShowMenu(false);
     navigation.navigate('ShareFile', { slug, fileId, fileName });
   };
@@ -223,7 +223,7 @@ export default function ImageViewerScreen({
           <Ionicons name="chatbubble-outline" size={24} color="#fff" />
         </Pressable>
 
-        <Pressable style={styles.footerButton} onPress={handleShareInSlack}>
+        <Pressable style={styles.footerButton} onPress={handleShareInChat}>
           <Ionicons name="arrow-redo-outline" size={24} color="#fff" />
         </Pressable>
 
@@ -250,9 +250,9 @@ export default function ImageViewerScreen({
             <Text style={styles.menuFileName} numberOfLines={1}>{name}</Text>
 
             <ScrollView style={styles.menuScroll}>
-              <Pressable style={styles.menuItem} onPress={handleShareInSlack}>
+              <Pressable style={styles.menuItem} onPress={handleShareInChat}>
                 <Ionicons name="arrow-redo-outline" size={22} color={colors.text} />
-                <Text style={styles.menuText}>Share in Slack</Text>
+                <Text style={styles.menuText}>Share in Chat</Text>
               </Pressable>
 
               <Pressable style={styles.menuItem} onPress={handleShare}>

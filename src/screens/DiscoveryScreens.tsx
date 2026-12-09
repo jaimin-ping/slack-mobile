@@ -6,6 +6,7 @@ import {
   Alert,
   FlatList,
   Modal,
+  PanResponder,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -106,6 +107,8 @@ interface SearchResponse {
 
 type Tab = 'messages' | 'files' | 'people';
 type Chooser = null | 'from' | 'in' | 'date' | 'has';
+
+const SEARCH_TABS: Tab[] = ['messages', 'files', 'people'];
 
 const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 
@@ -278,6 +281,23 @@ export function SearchResultsScreen({ navigation, route }: NativeStackScreenProp
 
   const listProps = { keyboardShouldPersistTaps: 'handled' as const, style: styles.list };
 
+  // Swiping the results sideways moves to the next tab (left) or the previous one (right), same as My Activity.
+  const moveTabBy = useRef((_by: number) => {});
+
+  moveTabBy.current = (by: number) => {
+    const next = SEARCH_TABS[SEARCH_TABS.indexOf(tab) + by];
+    if (next) setTab(next);
+  };
+
+  const swipe = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 2,
+      onPanResponderRelease: (_event, gesture) => {
+        if (Math.abs(gesture.dx) > 60 || Math.abs(gesture.vx) > 0.5) moveTabBy.current(gesture.dx < 0 ? 1 : -1);
+      },
+    }),
+  ).current;
+
   return (
     <View style={styles.screen}>
       <View style={styles.searchBox}>
@@ -320,6 +340,7 @@ export function SearchResultsScreen({ navigation, route }: NativeStackScreenProp
         ))}
       </View>
 
+      <View style={styles.swipe} {...swipe.panHandlers}>
       {tab === 'messages' && (
         <FlatList
           {...listProps}
@@ -408,6 +429,7 @@ export function SearchResultsScreen({ navigation, route }: NativeStackScreenProp
           )}
         />
       )}
+      </View>
 
       <Modal animationType="fade" onRequestClose={() => setChooser(null)} transparent visible={chooser !== null}>
         <Pressable onPress={() => setChooser(null)} style={[styles.backdrop, { paddingBottom: keyboardHeight }]}>
@@ -708,6 +730,7 @@ export function UnreadsScreen({ navigation, route }: NativeStackScreenProps<Root
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     screen: { backgroundColor: colors.dark, flex: 1 },
+    swipe: { flex: 1 },
     list: { flex: 1 },
     searchBox: {
       alignItems: 'center',

@@ -82,9 +82,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace "com.pingslack.mobile"
+    namespace "com.pingchat.mobile"
     defaultConfig {
-        applicationId "com.pingslack.mobile"
+        applicationId "com.pingchat.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1

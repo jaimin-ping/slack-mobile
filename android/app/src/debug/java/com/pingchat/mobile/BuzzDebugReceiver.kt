@@ -1,10 +1,10 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** Debug builds only: `adb shell am broadcast -a com.pingslack.mobile.TEST_BUZZ -n com.pingslack.mobile/.BuzzDebugReceiver` */
+/** Debug builds only: `adb shell am broadcast -a com.pingchat.mobile.TEST_BUZZ -n com.pingchat.mobile/.BuzzDebugReceiver` */
 class BuzzDebugReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val batch = intent.getStringExtra("buzz_batch") ?: "debug"

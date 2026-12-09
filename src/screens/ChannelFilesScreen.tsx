@@ -1,6 +1,6 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, FlatList, Linking, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '../Ionicons';
 import { api, Attachment } from '../api';
 import { openAttachment } from '../files';
@@ -24,6 +24,8 @@ interface LinkEntry extends Where {
 }
 
 type Tab = 'files' | 'links' | 'media';
+
+const TABS: Tab[] = ['files', 'links', 'media'];
 
 /** Everything shared in one conversation: its files and its links, newest first. */
 export default function ChannelFilesScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'ChannelFiles'>) {
@@ -71,6 +73,23 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
 
   const tabLabel: Record<Tab, string> = { files: 'Files', links: 'Links', media: 'Media' };
 
+  // Swiping the screen sideways moves to the next tab (left) or the previous one (right), same as My Activity.
+  const moveBy = useRef((_by: number) => {});
+
+  moveBy.current = (by: number) => {
+    const next = TABS[TABS.indexOf(tab) + by];
+    if (next) setTab(next);
+  };
+
+  const swipe = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 2,
+      onPanResponderRelease: (_event, gesture) => {
+        if (Math.abs(gesture.dx) > 60 || Math.abs(gesture.vx) > 0.5) moveBy.current(gesture.dx < 0 ? 1 : -1);
+      },
+    }),
+  ).current;
+
   const header = (
     <>
       <View style={styles.tabs}>
@@ -84,8 +103,8 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
     </>
   );
 
-  if (tab === 'files') {
-    return (
+  const content =
+    tab === 'files' ? (
       <FlatList
         data={files ?? []}
         key="files"
@@ -111,11 +130,7 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
         )}
         style={styles.screen}
       />
-    );
-  }
-
-  if (tab === 'media') {
-    return (
+    ) : tab === 'media' ? (
       <FlatList
         data={media}
         key="media"
@@ -147,38 +162,42 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
         )}
         style={styles.screen}
       />
+    ) : (
+      <FlatList
+        data={links ?? []}
+        key="links"
+        keyExtractor={(item) => `${item.message_id}-${item.url}`}
+        ListEmptyComponent={links ? <Text style={styles.empty}>Links shared here show up here.</Text> : undefined}
+        ListHeaderComponent={header}
+        renderItem={({ item }) => (
+          <View style={styles.row}>
+            <Pressable onPress={() => Linking.openURL(item.url).catch(() => {})} style={styles.main}>
+              <Ionicons name="link-outline" size={20} color={colors.textSecondary} />
+              <View style={styles.grow}>
+                <Text numberOfLines={1} style={styles.title}>{item.title || item.host}</Text>
+                <Text numberOfLines={1} style={styles.label}>{item.host} · {meta(item)}</Text>
+              </View>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => view(item)}>
+              <Text style={styles.link}>View message</Text>
+            </Pressable>
+          </View>
+        )}
+        style={styles.screen}
+      />
     );
-  }
 
   return (
-    <FlatList
-      data={links ?? []}
-      key="links"
-      keyExtractor={(item) => `${item.message_id}-${item.url}`}
-      ListEmptyComponent={links ? <Text style={styles.empty}>Links shared here show up here.</Text> : undefined}
-      ListHeaderComponent={header}
-      renderItem={({ item }) => (
-        <View style={styles.row}>
-          <Pressable onPress={() => Linking.openURL(item.url).catch(() => {})} style={styles.main}>
-            <Ionicons name="link-outline" size={20} color={colors.textSecondary} />
-            <View style={styles.grow}>
-              <Text numberOfLines={1} style={styles.title}>{item.title || item.host}</Text>
-              <Text numberOfLines={1} style={styles.label}>{item.host} · {meta(item)}</Text>
-            </View>
-          </Pressable>
-          <Pressable accessibilityRole="button" onPress={() => view(item)}>
-            <Text style={styles.link}>View message</Text>
-          </Pressable>
-        </View>
-      )}
-      style={styles.screen}
-    />
+    <View style={styles.swipe} {...swipe.panHandlers}>
+      {content}
+    </View>
   );
 }
 
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     screen: { backgroundColor: colors.dark, flex: 1 },
+    swipe: { flex: 1 },
     tabs: { borderBottomColor: colors.line, borderBottomWidth: 1, flexDirection: 'row', paddingHorizontal: 8 },
     tab: { paddingHorizontal: 14, paddingVertical: 12 },
     tabOn: { borderBottomColor: colors.accent, borderBottomWidth: 2 },

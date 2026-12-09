@@ -275,7 +275,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "com.pingslack.mobile";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.pingchat.mobile";
 				PRODUCT_NAME = PingChat;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -304,7 +304,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = "com.pingslack.mobile";
+				PRODUCT_BUNDLE_IDENTIFIER = "com.pingchat.mobile";
 				PRODUCT_NAME = PingChat;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_VERSION = 5.0;

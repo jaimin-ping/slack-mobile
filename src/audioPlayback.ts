@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import AudioRecorderPlayer from 'react-native-audio-recorder-player';
 
 /**
- * One clip plays at a time (the way Slack's inline players behave): starting another stops the first.
+ * One clip plays at a time (the way Chat's inline players behave): starting another stops the first.
  * Each player on screen asks "is this mine?" by key, so a message's player and the composer's preview
  * never fight over the same speaker.
  */

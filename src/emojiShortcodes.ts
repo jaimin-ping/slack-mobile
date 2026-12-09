@@ -1,4 +1,4 @@
-// Common Slack-style emoji shortcodes, for ":smile:" autocomplete and for typed shortcodes in messages.
+// Common Chat-style emoji shortcodes, for ":smile:" autocomplete and for typed shortcodes in messages.
 // Custom workspace emoji are added on top of these (see RichText.getCustomEmojis).
 
 export const EMOJI_SHORTCODES: Record<string, string> = {

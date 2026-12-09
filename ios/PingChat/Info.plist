@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Ping Slack</string>
+	<string>Ping Chat</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -34,13 +34,13 @@
 		</dict>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Ping Slack uses the camera for video in huddles.</string>
+	<string>Ping Chat uses the camera for video in huddles.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Ping Slack uses the microphone for huddles.</string>
+	<string>Ping Chat uses the microphone for huddles.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Ping Slack needs access to your photos so you can share them in messages and set your profile picture.</string>
+	<string>Ping Chat needs access to your photos so you can share them in messages and set your profile picture.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Ping Slack saves images you download to your photo library.</string>
+	<string>Ping Chat saves images you download to your photo library.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Ionicons.ttf</string>

@@ -182,7 +182,7 @@ export default function NotificationsScreen() {
         <Pressable style={styles.row} onPress={() => notifee.openNotificationSettings().catch(() => {})}>
           <View style={styles.rowContent}>
             <Text style={styles.rowTitle}>System notification settings</Text>
-            <Text style={styles.rowSubtitle}>Sound, vibration and banners for Ping Slack</Text>
+            <Text style={styles.rowSubtitle}>Sound, vibration and banners for Ping Chat</Text>
           </View>
           <Text style={styles.chevron}>›</Text>
         </Pressable>

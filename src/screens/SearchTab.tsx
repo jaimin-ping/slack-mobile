@@ -17,7 +17,7 @@ type SearchResult = Message & { channel_label: string };
 
 const MAX_RECENT = 5;
 
-// Slack's search modifiers, understood by the server.
+// Chat's search modifiers, understood by the server.
 const SEARCH_TIPS: [string, string][] = [
   ['from:@name', 'Messages from a person (from:me for yours)'],
   ['in:#channel', 'Only in a channel (in:@person for a DM)'],

@@ -50,7 +50,7 @@ export async function syncBreakReminder(data: Attendance | null): Promise<void> 
       {
         id: ID,
         title: `${LABEL[data.state] ?? 'Break'} time is up`,
-        body: 'Tap "Back to work" in Ping Slack when you are back.',
+        body: 'Tap "Back to work" in Ping Chat when you are back.',
         android: { channelId: CHANNEL, pressAction: { id: 'default' } },
       },
       // The phone's alarm clock, so it still comes with the screen off.

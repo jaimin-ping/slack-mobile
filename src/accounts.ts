@@ -1,7 +1,7 @@
 import { api, clearLastWorkspace, getLastWorkspace, getSession, saveLastWorkspace, setSession, User, Workspace } from './api';
 import { storage } from './storage';
 
-/** An account that is signed in but not the one on screen right now (Slack-style account switching). */
+/** An account that is signed in but not the one on screen right now (Chat-style account switching). */
 export interface ParkedAccount {
   user: User;
   token: string;

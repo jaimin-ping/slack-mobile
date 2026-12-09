@@ -1,4 +1,4 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -37,7 +37,7 @@ object BuzzRinger {
   const val CHANNEL_ID = "buzz-alarm-v3"
   /** The quiet channel the server's "stopped buzzing" notice uses. */
   const val INFO_CHANNEL_ID = "buzz-info"
-  const val ACTION_STOP = "com.pingslack.mobile.BUZZ_STOP"
+  const val ACTION_STOP = "com.pingchat.mobile.BUZZ_STOP"
   private const val RING_MS = 30_000L
   private val VIBRATION = longArrayOf(0, 400, 200, 400, 200, 400, 600)
 
@@ -123,7 +123,7 @@ object BuzzRinger {
     try {
       @Suppress("DEPRECATION")
       val lock = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
-        .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "pingslack:buzz")
+        .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "pingchat:buzz")
       lock.acquire(8_000L)
     } catch (e: Exception) {
       Log.w(TAG, "wake lock failed", e)

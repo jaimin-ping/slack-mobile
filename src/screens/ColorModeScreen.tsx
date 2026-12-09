@@ -217,7 +217,7 @@ export default function ColorModeScreen(_props: NativeStackScreenProps<RootStack
       </View>
 
       <Text style={styles.hint}>
-        Choose how Ping Slack appears to you. Select a single theme, or sync with your system settings.
+        Choose how Ping Chat appears to you. Select a single theme, or sync with your system settings.
       </Text>
     </ScrollView>
   );

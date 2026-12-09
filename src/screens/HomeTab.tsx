@@ -340,7 +340,7 @@ export default function HomeTab({ slug }: { slug: string }) {
       .catch(() => {});
   }, []);
 
-  // Other signed-in accounts, parked while this one is on screen (Slack-desktop style switching).
+  // Other signed-in accounts, parked while this one is on screen (Chat-desktop style switching).
   useEffect(() => {
     if (showWorkspaceSwitcher) getParkedAccounts().then(setParkedAccounts).catch(() => {});
   }, [showWorkspaceSwitcher]);
@@ -690,7 +690,7 @@ export default function HomeTab({ slug }: { slug: string }) {
             )}
           </View>
           <Text style={dynamicStyles.workspaceName} numberOfLines={1}>
-            {data?.workspace.name || 'Ping Slack'}
+            {data?.workspace.name || 'Ping Chat'}
           </Text>
           <Ionicons name="chevron-down" size={20} color={colors.textBright} style={dynamicStyles.dropdownArrow} />
         </Pressable>

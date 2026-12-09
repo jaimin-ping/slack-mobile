@@ -1,4 +1,4 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 /**
  * The same app, opened by a buzz's full-screen notification: it turns the screen on and shows over the lock screen

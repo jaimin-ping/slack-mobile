@@ -14,7 +14,7 @@ export const FONT_SCALE_DEFAULT = 100;
 export interface ThemeColors {
   // Primary colors
   brand: string;
-  /** Slack's action green, used for the send button and primary buttons. */
+  /** Chat's action green, used for the send button and primary buttons. */
   primary: string;
   /** Fill for buttons and selected pills: the brand purple, lifted a little on dark themes so it stays visible. */
   action: string;
@@ -320,5 +320,5 @@ export function parseThemeFromAPI(apiColors: Record<string, string>): Partial<Th
 }
 
 // For backward compatibility
-export const slackPurpleTheme = darkTheme;
-export const slackBlueTheme = darkTheme;
+export const chatPurpleTheme = darkTheme;
+export const chatBlueTheme = darkTheme;

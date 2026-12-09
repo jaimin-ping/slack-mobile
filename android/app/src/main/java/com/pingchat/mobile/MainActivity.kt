@@ -1,4 +1,4 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate

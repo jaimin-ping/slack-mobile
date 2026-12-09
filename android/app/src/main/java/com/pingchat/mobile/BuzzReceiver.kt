@@ -1,4 +1,4 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 import android.content.BroadcastReceiver
 import android.content.Context

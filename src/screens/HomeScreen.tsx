@@ -48,7 +48,7 @@ export default function HomeScreen({ navigation, route }: NativeStackScreenProps
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      title: data?.workspace.name ?? 'Ping Slack',
+      title: data?.workspace.name ?? 'Ping Chat',
       headerRight: () => (
         <View style={styles.headerActions}>
           <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Search', { slug })}>

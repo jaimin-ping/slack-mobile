@@ -1,7 +1,7 @@
 export type RootStack = {
   Workspaces: undefined;
   Home: { slug: string };
-  /** Signing into a second account while the first stays parked (Slack-desktop style account switching). */
+  /** Signing into a second account while the first stays parked (Chat-desktop style account switching). */
   AddAccount: undefined;
   Chat: {
     slug: string;
@@ -57,7 +57,7 @@ export type RootStack = {
   Canvas: { slug: string; channelId: number; title: string };
   /** A channel-scoped secure note (passwords, access info), the same shape and editing flow as Canvas. */
   Credentials: { slug: string; channelId: number; title: string };
-  /** The channel menu's "Settings & details" row: a dedicated page, not a tab, matching Slack's own app. */
+  /** The channel menu's "Settings & details" row: a dedicated page, not a tab, matching Chat's own app. */
   ChannelSettings: { slug: string; channelId: number; title: string };
   /** The channel menu's "Notifications" row: a dedicated page, not a tab. */
   ChannelNotifications: { slug: string; channelId: number; title: string };

@@ -5,7 +5,7 @@ import { cycleSpeed, toggleClip, useClipPlayback } from './audioPlayback';
 import Ionicons from './Ionicons';
 import { useTheme } from './ui';
 
-/** The blue of Slack's play and stop buttons on clips. */
+/** The blue of Chat's play and stop buttons on clips. */
 export const CLIP_BLUE = '#1d9bd1';
 
 /** A steady, made-up waveform (the same for the same seed) for clips whose real loudness we do not have. */

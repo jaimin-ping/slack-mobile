@@ -125,7 +125,7 @@ const slotsFor = (day: Date) => {
 };
 
 
-/** Slack folds a run of messages from one person into a single block. */
+/** Chat folds a run of messages from one person into a single block. */
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 
 const HEADINGS: [number, string][] = [
@@ -1182,7 +1182,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   };
 
   /**
-   * Slack puts several attachments in a row you swipe sideways, with a count
+   * Chat puts several attachments in a row you swipe sideways, with a count
    * above them, rather than stacking them down the page. One image stays large.
    */
   const renderAttachments = (message: Message) => {
@@ -1861,7 +1861,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         </Pressable>
       )}
 
-      {/* Slack keeps the composer as one slim pill until you tap it, then opens it
+      {/* Chat keeps the composer as one slim pill until you tap it, then opens it
           into a text area with its tool row underneath. */}
       {/* Ping Team (and any other app) is read-only: there is nobody to answer. */}
       {isApp ? (
@@ -1962,7 +1962,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       </View>
       )}
 
-      {/* Photos and files live behind the + button, the way Slack hides them. */}
+      {/* Photos and files live behind the + button, the way Chat hides them. */}
       {canBuzz && <BuzzSend channelId={channelId} initialIds={buzzIds} onClose={() => setBuzzOpen(false)} slug={slug} visible={buzzOpen} />}
 
       <Modal animationType="fade" onRequestClose={() => setChannelMenuOpen(false)} transparent visible={channelMenuOpen}>
@@ -2239,7 +2239,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         </Pressable>
       </Modal>
 
-      {/* Voice clip recorder, like Slack's: X to throw it away, the waveform as it happens, the timer, a blue tick to keep it */}
+      {/* Voice clip recorder, like Chat's: X to throw it away, the waveform as it happens, the timer, a blue tick to keep it */}
       <Modal animationType="fade" onRequestClose={discardAudio} transparent visible={clipSeconds !== null}>
         <View style={styles.backdrop}>
           <View style={styles.sheet}>
@@ -2781,7 +2781,7 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
     headerTitleButton: { alignItems: 'center', flexDirection: 'row', gap: 4, maxWidth: 220 },
     headerTitleText: { color: colors.text, fontSize: 17, fontWeight: '700' },
 
-    // The channel-name menu (Slack's "Add / Star / Search" + sections list), opened by tapping the header title.
+    // The channel-name menu (Chat's "Add / Star / Search" + sections list), opened by tapping the header title.
     grow: { flex: 1, minWidth: 0 },
     channelMenuHeader: { alignItems: 'center', flexDirection: 'row', gap: 10, marginBottom: 12, paddingHorizontal: 16 },
     channelMenuIcon: { alignItems: 'center', backgroundColor: colors.soft, borderRadius: 8, height: 36, justifyContent: 'center', width: 36 },
@@ -2806,7 +2806,7 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
     channelMenuActionSelected: { backgroundColor: colors.accent },
     channelMenuActionSelectedText: { color: colors.textBright },
     channelMenuAccessory: { color: colors.textSecondary, fontSize: 14 },
-    // Anchored right below the header, like Slack's own channel-name dropdown, instead of a bottom sheet.
+    // Anchored right below the header, like Chat's own channel-name dropdown, instead of a bottom sheet.
     channelMenuBackdrop: { backgroundColor: 'rgba(0,0,0,0.45)', flex: 1 },
     channelMenuSheet: { backgroundColor: colors.dark, borderRadius: 16, marginHorizontal: 8, paddingVertical: 16 },
     profilePopupHead: { alignItems: 'center', flexDirection: 'row', gap: 14 },
@@ -2815,7 +2815,7 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
     profilePopupTitle: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },
 
 
-    // Day divider: a centred label on a hairline, the way Slack breaks up a channel.
+    // Day divider: a centred label on a hairline, the way Chat breaks up a channel.
     dayRow: { alignItems: 'center', flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 12 },
     dayLine: { backgroundColor: colors.line, flex: 1, height: 1 },
     dayLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '700' },
@@ -3123,7 +3123,7 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
     composerCollapsed: { paddingBottom: 10, paddingTop: 6 },
     composerExpanded: { paddingBottom: 8, paddingTop: 6 },
 
-    // The little grab handle Slack puts on top of the open composer.
+    // The little grab handle Chat puts on top of the open composer.
     grabber: {
       alignSelf: 'center',
       backgroundColor: colors.line,

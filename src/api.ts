@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import type { AttnItem, CardEvent, LeaveChangeItem, LeaveItem, LogChangeItem, NoticeItem, TaskRequestItem } from './activity/cardTypes';
 import { DEFAULT_SERVER_URL } from './config';
+import { startLoading, stopLoading } from './globalLoader';
 import { storage } from './storage';
 
 /**
@@ -240,30 +241,36 @@ async function send<T>(token: string | null, path: string, method: string, body?
 
   let response: Response;
 
+  startLoading();
+
   try {
-    response = await fetch(`${SERVER_URL}/api/v1${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError('Could not reach the server. Check your connection and try again.', 0);
-  }
-
-  if (response.status === 204) return undefined as T;
-
-  const data = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    // A token that no longer works (unused for 90 days, revoked) or a deactivated account: sign in again.
-    if (token && (response.status === 401 || (response.status === 403 && data?.deactivated))) {
-      endedHandler?.(response.status === 403 ? (data?.message ?? 'Your account has been deactivated.') : null);
+    try {
+      response = await fetch(`${SERVER_URL}/api/v1${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
+      });
+    } catch {
+      throw new ApiError('Could not reach the server. Check your connection and try again.', 0);
     }
 
-    throw new ApiError(data?.message ?? 'Something went wrong. Try again.', response.status, Boolean(data?.two_factor_required), data?.errors);
-  }
+    if (response.status === 204) return undefined as T;
 
-  return data as T;
+    const data = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      // A token that no longer works (unused for 90 days, revoked) or a deactivated account: sign in again.
+      if (token && (response.status === 401 || (response.status === 403 && data?.deactivated))) {
+        endedHandler?.(response.status === 403 ? (data?.message ?? 'Your account has been deactivated.') : null);
+      }
+
+      throw new ApiError(data?.message ?? 'Something went wrong. Try again.', response.status, Boolean(data?.two_factor_required), data?.errors);
+    }
+
+    return data as T;
+  } finally {
+    stopLoading();
+  }
 }
 
 export function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -277,7 +284,7 @@ export async function login(email: string, password: string, code?: string): Pro
     email: email.trim().toLowerCase(),
     password,
     code: code || undefined,
-    device_name: `Ping Slack ${Platform.OS}`,
+    device_name: `Ping Chat ${Platform.OS}`,
   });
 
   return remember(data);
@@ -293,7 +300,7 @@ export async function loginWithCode(email: string, code: string, twoFactorCode?:
     email: email.trim().toLowerCase(),
     code: code.trim(),
     two_factor_code: twoFactorCode || undefined,
-    device_name: `Ping Slack ${Platform.OS}`,
+    device_name: `Ping Chat ${Platform.OS}`,
   });
 
   return remember(data);
@@ -318,7 +325,7 @@ export async function ssoExchange(code: string, verifier: string, twoFactorCode?
     code,
     verifier,
     two_factor_code: twoFactorCode || undefined,
-    device_name: `Ping Slack ${Platform.OS}`,
+    device_name: `Ping Chat ${Platform.OS}`,
   });
 
   return remember(data);
@@ -340,7 +347,7 @@ export async function googleExchange(code: string, verifier: string, twoFactorCo
     code,
     verifier,
     two_factor_code: twoFactorCode || undefined,
-    device_name: `Ping Slack ${Platform.OS}`,
+    device_name: `Ping Chat ${Platform.OS}`,
   });
 
   return remember(data);

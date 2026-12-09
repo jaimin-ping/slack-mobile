@@ -1,4 +1,4 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 import android.app.Application
 import com.facebook.react.PackageList

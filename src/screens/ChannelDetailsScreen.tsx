@@ -1,7 +1,7 @@
 import { errorCodes, isErrorWithCode, pick as pickDocument } from '@react-native-documents/picker';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { ComponentProps, useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '../Ionicons';
 import { api, Channel, getSession, Message, personName, User } from '../api';
@@ -224,6 +224,24 @@ export default function ChannelDetailsScreen({ navigation, route }: NativeStackS
     ...(!isDm ? ([['settings', 'Settings']] as [Tab, string][]) : []),
   ];
 
+  // Swiping the screen sideways moves to the next tab (left) or the previous one (right), same as My Activity.
+  const tabKeys = tabs.map(([key]) => key);
+  const moveTabBy = useRef((_by: number) => {});
+
+  moveTabBy.current = (by: number) => {
+    const next = tabKeys[tabKeys.indexOf(tab) + by];
+    if (next) setTab(next);
+  };
+
+  const swipe = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 2,
+      onPanResponderRelease: (_event, gesture) => {
+        if (Math.abs(gesture.dx) > 60 || Math.abs(gesture.vx) > 0.5) moveTabBy.current(gesture.dx < 0 ? 1 : -1);
+      },
+    }),
+  ).current;
+
   const addToChannel = (ids: number[], done: string) => run(() => api(`${base}/members`, 'POST', { member_ids: ids }), done);
 
   const addSection = async () => {
@@ -263,6 +281,7 @@ export default function ChannelDetailsScreen({ navigation, route }: NativeStackS
     );
 
   return (
+    <View style={styles.swipe} {...swipe.panHandlers}>
     <ScrollView contentContainerStyle={styles.padded} keyboardShouldPersistTaps="handled" style={styles.screen}>
       <Text style={styles.heading}>{isDm ? title : `${details?.type === 'private' ? '🔒' : '#'} ${channelName}`}</Text>
 
@@ -742,10 +761,11 @@ export default function ChannelDetailsScreen({ navigation, route }: NativeStackS
       </Modal>
 
     </ScrollView>
+    </View>
   );
 }
 
-/** A dedicated full-screen "Edit channel" page (description + topic together), the way Slack's own app does it. */
+/** A dedicated full-screen "Edit channel" page (description + topic together), the way Chat's own app does it. */
 export function EditChannelScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'EditChannelDetails'>) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -816,7 +836,7 @@ export function EditChannelScreen({ navigation, route }: NativeStackScreenProps<
   );
 }
 
-/** A dedicated full-screen "Add people" page, the way Slack's own app does it, instead of a bottom sheet. */
+/** A dedicated full-screen "Add people" page, the way Chat's own app does it, instead of a bottom sheet. */
 export function AddPeopleScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'AddChannelPeople'>) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -967,7 +987,7 @@ export function CredentialsScreen({ route }: NativeStackScreenProps<RootStack, '
   );
 }
 
-/** The channel menu's "Notifications" row: a dedicated page, matching Slack's own "Channel notifications" screen. */
+/** The channel menu's "Notifications" row: a dedicated page, matching Chat's own "Channel notifications" screen. */
 export function ChannelNotificationsScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'ChannelNotifications'>) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -1051,7 +1071,7 @@ export function ChannelNotificationsScreen({ navigation, route }: NativeStackScr
   );
 }
 
-/** The channel menu's "Members" row: a dedicated page (All Members / Channel Managers), matching Slack's own app. */
+/** The channel menu's "Members" row: a dedicated page (All Members / Channel Managers), matching Chat's own app. */
 export function ChannelMembersScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'ChannelMembers'>) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -1084,6 +1104,24 @@ export function ChannelMembersScreen({ navigation, route }: NativeStackScreenPro
     .filter((person) => memberTab === 'all' || (person.role === 'admin' || person.role === 'owner'))
     .filter((person) => !needle || personName(person).toLowerCase().includes(needle));
 
+  // Swiping the list sideways moves to the next tab (left) or the previous one (right), same as My Activity.
+  const memberTabs: ('all' | 'managers')[] = ['all', 'managers'];
+  const moveMemberTabBy = useRef((_by: number) => {});
+
+  moveMemberTabBy.current = (by: number) => {
+    const next = memberTabs[memberTabs.indexOf(memberTab) + by];
+    if (next) setMemberTab(next);
+  };
+
+  const memberSwipe = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 2,
+      onPanResponderRelease: (_event, gesture) => {
+        if (Math.abs(gesture.dx) > 60 || Math.abs(gesture.vx) > 0.5) moveMemberTabBy.current(gesture.dx < 0 ? 1 : -1);
+      },
+    }),
+  ).current;
+
   return (
     <View style={[styles.fullScreen, { paddingTop: insets.top }]}>
       <View style={styles.fullHeader}>
@@ -1114,19 +1152,21 @@ export function ChannelMembersScreen({ navigation, route }: NativeStackScreenPro
         />
       </View>
 
-      <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
-        {members.length === 0 && <Text style={styles.label}>No matches</Text>}
-        {members.map((person) => (
-          <View key={person.id} style={styles.rowLine}>
-            <Avatar user={person} size={36} />
-            <Text style={[styles.title, styles.grow]}>
-              {personName(person)}
-              {person.id === me?.id ? ' (you)' : ''}
-            </Text>
-            <Text style={styles.label}>{personName(person)}</Text>
-          </View>
-        ))}
-      </ScrollView>
+      <View style={styles.swipe} {...memberSwipe.panHandlers}>
+        <ScrollView contentContainerStyle={styles.pad} keyboardShouldPersistTaps="handled">
+          {members.length === 0 && <Text style={styles.label}>No matches</Text>}
+          {members.map((person) => (
+            <View key={person.id} style={styles.rowLine}>
+              <Avatar user={person} size={36} />
+              <Text style={[styles.title, styles.grow]}>
+                {personName(person)}
+                {person.id === me?.id ? ' (you)' : ''}
+              </Text>
+              <Text style={styles.label}>{personName(person)}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
 
       {!isGuest && (
         <Pressable
@@ -1143,7 +1183,7 @@ export function ChannelMembersScreen({ navigation, route }: NativeStackScreenPro
   );
 }
 
-/** The channel menu's "Settings & details" row: a dedicated page, matching Slack's own app, instead of a tab. */
+/** The channel menu's "Settings & details" row: a dedicated page, matching Chat's own app, instead of a tab. */
 export function ChannelSettingsScreen({ navigation, route }: NativeStackScreenProps<RootStack, 'ChannelSettings'>) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -1538,6 +1578,7 @@ function Field({ label, value, empty, onEdit, styles }: { label: string; value?:
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     screen: { backgroundColor: colors.dark, flex: 1 },
+    swipe: { flex: 1 },
     padded: { gap: 10, padding: 16 },
     heading: { color: colors.text, fontSize: 20, fontWeight: '700' },
     tabs: { borderBottomColor: colors.line, borderBottomWidth: 1, flexDirection: 'row', gap: 4 },
@@ -1616,7 +1657,7 @@ const createStyles = (colors: ThemeColors) =>
     bookmarkBlock: { gap: 6 },
 
     // Full-screen pages opened from the empty-channel intro card ("Add description" / "Add people"),
-    // the way Slack's own app presents them, instead of a bottom sheet.
+    // the way Chat's own app presents them, instead of a bottom sheet.
     fullScreen: { backgroundColor: colors.dark, flex: 1 },
     fullHeader: {
       alignItems: 'center',

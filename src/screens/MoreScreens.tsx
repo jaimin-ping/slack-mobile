@@ -1,9 +1,10 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { openAttachment } from '../files';
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { api, Channel, groupDmName, Message, User } from '../api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { api, Channel, getSession, groupDmName, Message, User } from '../api';
 import { RootStack } from '../navigation';
 import { RichText, time, useKeyboardHeight, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -398,16 +399,20 @@ export function ThreadsScreen({ navigation, route }: NativeStackScreenProps<Root
   );
 }
 
+type FileKind = 'image' | 'pdf' | 'video' | 'audio' | 'file';
+
 interface FileItem {
   id: number;
   name: string;
   url: string;
   sender: string;
   channel_label: string;
-  kind?: 'image' | 'pdf' | 'video' | 'audio' | 'file';
+  kind?: FileKind;
   mime?: string;
   size?: number;
   is_image?: boolean;
+  user_id?: number;
+  saved?: boolean;
 }
 
 const FILE_KIND_ICONS: Record<string, IoniconsIconName> = {
@@ -418,6 +423,23 @@ const FILE_KIND_ICONS: Record<string, IoniconsIconName> = {
   file: 'document-outline',
 };
 
+const FILE_TYPE_OPTIONS: { key: FileKind; label: string }[] = [
+  { key: 'file', label: 'Documents' },
+  { key: 'pdf', label: 'PDFs' },
+  { key: 'image', label: 'Images' },
+  { key: 'video', label: 'Video' },
+  { key: 'audio', label: 'Audio' },
+];
+
+const FILE_SCOPE_OPTIONS: { key: 'all' | 'mine' | 'shared' | 'starred'; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'mine', label: 'Created by you' },
+  { key: 'shared', label: 'Shared with you' },
+  { key: 'starred', label: 'Starred' },
+];
+
+const FILE_SCOPES = FILE_SCOPE_OPTIONS.map((option) => option.key);
+
 const fileSize = (bytes?: number) => {
   if (!bytes) return '';
 
@@ -427,10 +449,15 @@ const fileSize = (bytes?: number) => {
 export function FilesScreen({ route }: NativeStackScreenProps<RootStack, 'Files'>) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
   const { slug } = route.params;
+  const me = getSession()?.user;
   const [items, setItems] = useState<FileItem[] | null>(null);
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [selectedTypes, setSelectedTypes] = useState<Set<FileKind>>(() => new Set(FILE_TYPE_OPTIONS.map((option) => option.key)));
+  const [scope, setScope] = useState<(typeof FILE_SCOPE_OPTIONS)[number]['key']>('all');
+  const [showTypes, setShowTypes] = useState(false);
 
   useEffect(() => {
     // Searching by name is done by the server (the same list the web Files page uses).
@@ -454,8 +481,66 @@ export function FilesScreen({ route }: NativeStackScreenProps<RootStack, 'Files'
     );
   };
 
+  const toggleType = (key: FileKind) => {
+    setSelectedTypes((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const filtered = (items ?? []).filter((item) => {
+    if (!selectedTypes.has(item.kind ?? 'file')) return false;
+    if (scope === 'mine') return item.user_id === me?.id;
+    if (scope === 'shared') return item.user_id !== undefined && item.user_id !== me?.id;
+    if (scope === 'starred') return !!item.saved;
+    return true;
+  });
+
+  // Swiping the list sideways moves to the next scope (left) or the previous one (right), same as My Activity.
+  const moveScopeBy = useRef((_by: number) => {});
+
+  moveScopeBy.current = (by: number) => {
+    const next = FILE_SCOPES[FILE_SCOPES.indexOf(scope) + by];
+    if (next) setScope(next);
+  };
+
+  const swipe = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dx) > 24 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 2,
+      onPanResponderRelease: (_event, gesture) => {
+        if (Math.abs(gesture.dx) > 60 || Math.abs(gesture.vx) > 0.5) moveScopeBy.current(gesture.dx < 0 ? 1 : -1);
+      },
+    }),
+  ).current;
+
   return (
     <View style={styles.screen}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.filterScroll}
+        contentContainerStyle={styles.filterRow}
+      >
+        <Pressable accessibilityRole="button" onPress={() => setShowTypes(true)} style={styles.chipButton}>
+          <Text style={styles.chipButtonText}>{selectedTypes.size} Types</Text>
+        </Pressable>
+        {FILE_SCOPE_OPTIONS.map((option) => {
+          const active = scope === option.key;
+
+          return (
+            <Pressable
+              key={option.key}
+              accessibilityRole="button"
+              onPress={() => setScope(option.key)}
+              style={[styles.chipButton, active && styles.chipButtonActive]}
+            >
+              <Text style={[styles.chipButtonText, active && styles.chipButtonTextActive]}>{option.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
       <TextInput
         accessibilityLabel="Search files"
         autoCapitalize="none"
@@ -467,29 +552,65 @@ export function FilesScreen({ route }: NativeStackScreenProps<RootStack, 'Files'
         value={search}
       />
       {!!error && <Text style={[styles.error, { marginHorizontal: 12 }]}>{error}</Text>}
-      <FlatList
-        data={items ?? []}
-        keyboardShouldPersistTaps="handled"
-        keyExtractor={(item) => String(item.id)}
-        ListEmptyComponent={
-          items ? (
-            <Text style={styles.empty}>{search.trim() ? 'No files match.' : 'Files shared in your channels show up here.'}</Text>
-          ) : undefined
-        }
-        renderItem={({ item }) => (
-          <Pressable accessibilityHint="Opens the file" accessibilityRole="button" onPress={() => open(item)} style={styles.row}>
-            <View style={styles.fileRow}>
-              <Ionicons name={FILE_KIND_ICONS[item.kind ?? 'file'] ?? 'document-outline'} size={19} color={colors.textSecondary} />
-              <Text style={styles.title}>{item.name}</Text>
-            </View>
-            <Text style={styles.label}>
-              {item.sender} · {item.channel_label}
-              {item.size ? ` · ${fileSize(item.size)}` : ''}
-            </Text>
-          </Pressable>
-        )}
-        style={styles.screen}
-      />
+      <View style={styles.swipe} {...swipe.panHandlers}>
+        <FlatList
+          data={filtered}
+          keyboardShouldPersistTaps="handled"
+          keyExtractor={(item) => String(item.id)}
+          ListEmptyComponent={
+            items ? (
+              <Text style={styles.empty}>
+                {search.trim() ? 'No files match.' : items.length ? 'No files match these filters.' : 'Files shared in your channels show up here.'}
+              </Text>
+            ) : undefined
+          }
+          renderItem={({ item }) => (
+            <Pressable accessibilityHint="Opens the file" accessibilityRole="button" onPress={() => open(item)} style={styles.row}>
+              <View style={styles.fileRow}>
+                <Ionicons name={FILE_KIND_ICONS[item.kind ?? 'file'] ?? 'document-outline'} size={19} color={colors.textSecondary} />
+                <Text style={styles.title}>{item.name}</Text>
+                {item.saved && <Ionicons name="star" size={15} color={colors.warning} />}
+              </View>
+              <Text style={styles.label}>
+                {item.sender} · {item.channel_label}
+                {item.size ? ` · ${fileSize(item.size)}` : ''}
+              </Text>
+            </Pressable>
+          )}
+          style={styles.screen}
+        />
+      </View>
+
+      <Modal animationType="slide" onRequestClose={() => setShowTypes(false)} visible={showTypes}>
+        <View style={[styles.fullScreen, { paddingTop: insets.top }]}>
+          <View style={styles.fullHeader}>
+            <Pressable accessibilityLabel="Back" accessibilityRole="button" onPress={() => setShowTypes(false)}>
+              <Ionicons name="arrow-back" size={24} color={colors.text} />
+            </Pressable>
+            <Text style={styles.fullHeaderTitle}>File types</Text>
+            <Pressable accessibilityRole="button" onPress={() => setShowTypes(false)}>
+              <Text style={styles.fullHeaderAction}>Done</Text>
+            </Pressable>
+          </View>
+
+          {FILE_TYPE_OPTIONS.map((option) => {
+            const on = selectedTypes.has(option.key);
+
+            return (
+              <Pressable
+                key={option.key}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: on }}
+                onPress={() => toggleType(option.key)}
+                style={styles.rowLine}
+              >
+                <Text style={[styles.body, styles.grow]}>{option.label}</Text>
+                <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? colors.accent : colors.textSecondary} />
+              </Pressable>
+            );
+          })}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -733,4 +854,21 @@ const createStyles = (colors: ThemeColors) =>
     modalSheet: { backgroundColor: colors.cardBg, borderRadius: 14, gap: 10, padding: 16 },
     chipButton: { backgroundColor: colors.inputBg, borderColor: colors.line, borderRadius: 16, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8 },
     chipButtonText: { color: colors.text, fontSize: 13, fontWeight: '600' },
+    chipButtonActive: { backgroundColor: colors.accent, borderColor: colors.accent },
+    chipButtonTextActive: { color: '#ffffff' },
+    filterRow: { alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 12 },
+    filterScroll: { flexGrow: 0 },
+    swipe: { flex: 1 },
+    fullScreen: { backgroundColor: colors.dark, flex: 1 },
+    fullHeader: {
+      alignItems: 'center',
+      borderBottomColor: colors.line,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+    },
+    fullHeaderTitle: { color: colors.text, fontSize: 18, fontWeight: '700' },
+    fullHeaderAction: { color: colors.accent, fontSize: 16, fontWeight: '700' },
   });

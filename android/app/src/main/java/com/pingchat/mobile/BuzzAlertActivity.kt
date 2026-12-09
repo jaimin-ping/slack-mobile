@@ -1,4 +1,4 @@
-package com.pingslack.mobile
+package com.pingchat.mobile
 
 import android.app.Activity
 import android.content.Intent
@@ -188,7 +188,7 @@ class BuzzAlertActivity : Activity() {
     column.addView(grid, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
 
     column.addView(
-      label("💬 Open Ping Slack", 15f, Color.argb(220, 255, 255, 255)).apply {
+      label("💬 Open Ping Chat", 15f, Color.argb(220, 255, 255, 255)).apply {
         setPadding(dp(8), dp(22), dp(8), dp(8))
         paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
         isClickable = true
