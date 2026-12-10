@@ -11,6 +11,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { loadSession, logout, onSessionEnded, Session, getLastWorkspace, clearLastWorkspace } from './src/api';
 import { RootStack } from './src/navigation';
 import { openBuzzChat, showIncomingBuzz } from './src/buzz';
+import { ringHuddle } from './src/huddleRing';
 import BuzzHost, { BuzzBoundary } from './src/BuzzHost';
 import { startSessionTasks, stopSessionTasks } from './src/bootstrap';
 import { loadSoundChoices } from './src/notificationSounds';
@@ -61,6 +62,7 @@ import ImageViewerScreen from './src/screens/ImageViewerScreen';
 import ShareFileScreen from './src/screens/ShareFileScreen';
 import { loadDisplaySettings } from './src/displaySettings';
 import IncomingHuddle from './src/IncomingHuddle';
+import { ConfirmHost } from './src/confirm';
 import { getChannelMeta, resetWorkspaceData } from './src/workspaceData';
 import { ThemeProvider, useTheme } from './src/ui';
 import TopLoadingBar from './src/components/TopLoadingBar';
@@ -311,20 +313,38 @@ function AppContent() {
         />
       </BuzzBoundary>
       <StillWorkingPrompt />
+      <ConfirmHost />
     </NavigationContainer>
   );
 }
 
-/** Set by the phone when the app is opened by a buzz notification (BuzzActivity): the alert can show at once. */
+/** Set by the phone when the app is opened by a buzz or an incoming-call notification: the alert can show at once. */
 interface LaunchProps {
   buzz_batch?: string;
   buzz_title?: string;
   buzz_body?: string;
+  /** Tapped "Join" on the native incoming-call screen (IncomingCallActivity): rings the in-app sheet at once. */
+  huddle_channel_id?: number;
+  huddle_slug?: string;
+  huddle_title?: string;
+  huddle_by_name?: string;
+  huddle_by_id?: number;
 }
 
 export default function App(props: LaunchProps) {
   useEffect(() => {
     if (props.buzz_batch) showIncomingBuzz({ batch: props.buzz_batch, title: props.buzz_title, body: props.buzz_body });
+
+    if (props.huddle_channel_id && props.huddle_slug) {
+      ringHuddle({
+        slug: props.huddle_slug,
+        channelId: props.huddle_channel_id,
+        title: props.huddle_by_name || props.huddle_title || 'Huddle',
+        by: props.huddle_by_name || '',
+        byId: props.huddle_by_id ?? -1,
+        invited: false,
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

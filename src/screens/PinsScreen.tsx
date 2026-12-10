@@ -1,10 +1,11 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '../Ionicons';
 import { api, getSession, Message, personName } from '../api';
+import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
 import { Avatar, RichText, time, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -67,7 +68,7 @@ export default function PinsScreen({ navigation, route }: NativeStackScreenProps
       await work();
       if (done) setNote(done);
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Something went wrong');
+      confirmAlert('Error', (e as Error).message || 'Something went wrong');
     }
   };
 

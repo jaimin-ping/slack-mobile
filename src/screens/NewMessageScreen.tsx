@@ -2,7 +2,6 @@ import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -14,6 +13,7 @@ import { errorCodes, isErrorWithCode, pick as pickDocument } from '@react-native
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, Channel, personName, User, getSession } from '../api';
+import { confirmAlert } from '../confirm';
 import EmojiPicker from '../EmojiPicker';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
@@ -114,7 +114,7 @@ export default function NewMessageScreen({
   const canSend = hasTarget && (!!message.trim() || files.length > 0) && !sending;
 
   const attach = () =>
-    Alert.alert('Attach', undefined, [
+    confirmAlert('Attach', undefined, [
       {
         text: 'Photo',
         onPress: async () => {

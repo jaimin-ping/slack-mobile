@@ -4,7 +4,6 @@ import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Modal,
   Pressable,
   RefreshControl,
@@ -20,6 +19,7 @@ import { CARD_EVENTS } from '../activity/cardTypes';
 import { AttendanceState, STATE_ICON, STATE_LABEL } from '../activity/attendance';
 import { presenceOf, usePresenceLive } from '../activity/presence';
 import { api, Channel, getSession, groupDmName, Message, personName, User, Workspace, saveLastWorkspace } from '../api';
+import { confirmAlert } from '../confirm';
 import { activateParkedAccount, getParkedAccounts, parkCurrentAccount, ParkedAccount, removeParkedAccount } from '../accounts';
 import { startSessionTasks, stopSessionTasks } from '../bootstrap';
 import { RootStack } from '../navigation';
@@ -155,7 +155,7 @@ function ProfileMenu({
       setPauseOpen(false);
       onClose();
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Something went wrong');
+      confirmAlert('Error', (e as Error).message || 'Something went wrong');
     }
   };
 
@@ -323,7 +323,7 @@ export default function HomeTab({ slug }: { slug: string }) {
       setShowTodo(false);
       navigation.navigate('Todos');
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not add the to-do');
+      confirmAlert('Error', (e as Error).message || 'Could not add the to-do');
     } finally {
       setSavingTodo(false);
     }
@@ -372,7 +372,7 @@ export default function HomeTab({ slug }: { slug: string }) {
   };
 
   const forgetAccount = (account: ParkedAccount) =>
-    Alert.alert('Sign out of this account', `${personName(account.user)} will need to sign in again on this phone.`, [
+    confirmAlert('Sign out of this account', `${personName(account.user)} will need to sign in again on this phone.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign out',
@@ -387,14 +387,19 @@ export default function HomeTab({ slug }: { slug: string }) {
       if (stops.current.has(id)) return;
 
       const stopMessages = listenStream<Message>(id, 'message.sent', (message) => {
-        // Join and leave lines are never unread; the Ping Team cards (leave, tasks, ...) are.
-        if (message.parent_id !== null || message.user.id === me?.id || (message.event && !CARD_EVENTS.includes(message.event))) return;
+        // Join and leave lines are never unread; the Ping Team cards (leave, tasks, ...) are. Neither moves the
+        // conversation to the top -- same rule the server uses for "last message" previews.
+        if (message.parent_id !== null || (message.event && !CARD_EVENTS.includes(message.event))) return;
+
+        const mine = message.user.id === me?.id;
 
         setData((current) =>
           current && {
             ...current,
             channels: current.channels.map((c) =>
-              c.id === id ? { ...c, unread: c.unread + 1, hidden: false } : c
+              c.id === id
+                ? { ...c, unread: mine ? c.unread : c.unread + 1, hidden: false, last_message_at: message.created_at }
+                : c
             ),
           }
         );
@@ -430,6 +435,11 @@ export default function HomeTab({ slug }: { slug: string }) {
       listenUser('sidebar.changed', () => load()),
       listenUser('member.removed', () => load()),
       listenUser('activity.created', () => refreshActivity()),
+      // A channel was read (or marked unread), here or on another of this person's devices: the exact
+      // unread counts come from the server, same as the desktop app, rather than guessed locally.
+      listenUser<{ kind?: 'channel' | 'thread' | 'activity' | 'all' }>('read.changed', (event) => {
+        if (event?.kind === 'channel' || event?.kind === 'all' || !event?.kind) load();
+      }),
     ];
 
     return () => stopsOwn.forEach((stop) => stop());
@@ -451,6 +461,17 @@ export default function HomeTab({ slug }: { slug: string }) {
   const pingTeam = (data?.channels ?? []).find((channel) => channel.app === 'ping_team');
 
   const openChannel = (channel: Channel, title: string, dmUser?: User) => {
+    // Opening it reads it (ChatScreen tells the server); clear the badge here too, so it is gone
+    // the moment you come back instead of waiting on a realtime round trip.
+    if (channel.unread > 0) {
+      setData((current) =>
+        current && {
+          ...current,
+          channels: current.channels.map((c) => (c.id === channel.id ? { ...c, unread: 0 } : c)),
+        },
+      );
+    }
+
     navigation.navigate('Chat', {
       slug,
       channelId: channel.id,
@@ -486,14 +507,24 @@ export default function HomeTab({ slug }: { slug: string }) {
     });
   };
 
+  // Most recently active first, so a new message moves its conversation to the top (like every other chat app).
+  // A channel with no messages yet sorts by when it was joined/created instead; one with neither sorts last.
+  const recency = (channel: Pick<Channel, 'last_message_at' | 'joined_at'> | undefined) => {
+    const at = channel?.last_message_at ?? channel?.joined_at;
+
+    return at ? new Date(at).getTime() : -1;
+  };
+
   // A channel whose section has since been deleted would match no section and vanish from the list,
   // so it counts as an ordinary channel instead.
   const knownSections = new Set((data?.extras.sections ?? []).map((section) => section.id));
-  const namedChannels = (data?.channels.filter((c) => c.type !== 'dm') ?? []).map((c) =>
-    c.section_id && !knownSections.has(c.section_id) ? { ...c, section_id: null } : c,
+  const namedChannels = (data?.channels.filter((c) => c.type !== 'dm') ?? [])
+    .map((c) => (c.section_id && !knownSections.has(c.section_id) ? { ...c, section_id: null } : c))
+    .sort((a, b) => recency(b) - recency(a));
+  // Include current user in people list (for self-DM), put them first; everyone else by most recent message.
+  const otherPeople = (data?.members.filter((m) => m.id !== me?.id) ?? []).sort(
+    (a, b) => recency(data?.channels.find((c) => c.dm_user_id === b.id)) - recency(data?.channels.find((c) => c.dm_user_id === a.id)),
   );
-  // Include current user in people list (for self-DM), put them first
-  const otherPeople = data?.members.filter((m) => m.id !== me?.id) ?? [];
   const selfUser = data?.members.find((m) => m.id === me?.id);
   const people = selfUser ? [selfUser, ...otherPeople] : otherPeople;
   // Guests cannot create channels (or add people); the server refuses, so the buttons are hidden.
@@ -535,16 +566,21 @@ export default function HomeTab({ slug }: { slug: string }) {
         onPress={() => openPerson(person)}
       >
         <Avatar user={person} size={24} />
-        <Text
-          style={[
-            dynamicStyles.channelName,
-            !!dm?.unread && dynamicStyles.unreadText,
-          ]}
-        >
-          {personName(person)}{isSelf ? ' (you)' : ''}
-        </Text>
-        {person.status_emoji && <Text>{person.status_emoji}</Text>}
-        {presenceOf(person) && <Text accessibilityLabel={presenceOf(person)?.label}>{presenceOf(person)?.icon}</Text>}
+        <View style={dynamicStyles.channelNameRow}>
+          <Text
+            numberOfLines={1}
+            style={[
+              dynamicStyles.channelName,
+              dynamicStyles.channelNameShrink,
+              !!dm?.unread && dynamicStyles.unreadText,
+            ]}
+          >
+            {personName(person)}{isSelf ? ' (you)' : ''}
+          </Text>
+          {person.status_emoji && <Text>{person.status_emoji}</Text>}
+          {presenceOf(person) && <Text accessibilityLabel={presenceOf(person)?.label}>{presenceOf(person)?.icon}</Text>}
+        </View>
+        <View style={dynamicStyles.channelRowSpacer} />
         {!!dm?.unread && (
           <View style={dynamicStyles.unreadBadge}>
             <Text style={dynamicStyles.unreadBadgeText}>{dm.unread}</Text>
@@ -639,13 +675,15 @@ export default function HomeTab({ slug }: { slug: string }) {
   };
 
   const dmsExpanded = sections.dms ?? true;
-  const groupDms = (data?.channels ?? []).filter(
-    (channel) =>
-      channel.type === 'dm' &&
-      channel.dm_user_id === null &&
-      !!channel.dm_user_ids?.length &&
-      (!channel.hidden || channel.unread > 0),
-  );
+  const groupDms = (data?.channels ?? [])
+    .filter(
+      (channel) =>
+        channel.type === 'dm' &&
+        channel.dm_user_id === null &&
+        !!channel.dm_user_ids?.length &&
+        (!channel.hidden || channel.unread > 0),
+    )
+    .sort((a, b) => recency(b) - recency(a));
   const dmsSection = {
     key: 'dms',
     title: 'Direct messages',
@@ -702,11 +740,11 @@ export default function HomeTab({ slug }: { slug: string }) {
             <Ionicons name="search" size={22} color={colors.textBright} />
           </Pressable>
           {(() => {
-            // Leave / late / early (from the member list) come first; otherwise my state now. Nothing while not working.
+            // Leave / late / early (from the member list) come first; otherwise my state now, "not working" included.
             const mine = data?.members.find((member) => member.id === me?.id);
             const flag = mine?.attendance?.flag ?? null;
             const state = myState ?? mine?.attendance?.state ?? 'off';
-            const shown = flag ?? (state === 'off' ? null : { icon: STATE_ICON[state], label: STATE_LABEL[state] });
+            const shown = flag ?? { icon: STATE_ICON[state], label: STATE_LABEL[state] };
 
             return shown ? (
               <Pressable
@@ -1372,6 +1410,19 @@ const createDynamicStyles = (colors: ThemeColors) =>
       flex: 1,
       fontSize: 16,
       color: colors.text,
+    },
+    channelNameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      flexShrink: 1,
+    },
+    channelNameShrink: {
+      flex: undefined,
+      flexShrink: 1,
+    },
+    channelRowSpacer: {
+      flex: 1,
     },
     unreadText: {
       color: colors.text,

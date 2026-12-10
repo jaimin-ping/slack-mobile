@@ -1,5 +1,6 @@
 import notifee from '@notifee/react-native';
-import { Alert, AppState, Linking, Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
+import { confirmAlert } from './confirm';
 import { storage } from './storage';
 
 /**
@@ -41,15 +42,10 @@ function cameBack(): Promise<void> {
 
 function ask(title: string, message: string, action: string): Promise<boolean> {
   return new Promise((resolve) => {
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
-        { text: action, onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    );
+    confirmAlert(title, message, [
+      { text: 'Not now', style: 'cancel', onPress: () => resolve(false) },
+      { text: action, onPress: () => resolve(true) },
+    ]);
   });
 }
 

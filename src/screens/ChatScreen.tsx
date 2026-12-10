@@ -11,7 +11,6 @@ import { useDisplay, withTone } from '../displaySettings';
 import { openAttachment } from '../files';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Image,
   ImageStyle,
@@ -36,6 +35,7 @@ import { CARD_EVENTS } from '../activity/cardTypes';
 import ActivityTheme from '../activity/ActivityTheme';
 import BuzzSend from '../BuzzSend';
 import { api, Attachment, fileSource, getSession, Message, personName, User } from '../api';
+import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
 import { listenStream } from '../realtime';
 import EmojiPicker from '../EmojiPicker';
@@ -1568,24 +1568,29 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         <View style={styles.conversationStart}>
           {isDm ? (
             <>
-              <View style={styles.conversationAvatar}>
-                {info.dmUser!.avatar_url ? (
-                  <Image
-                    source={fileSource(info.dmUser!.avatar_url)}
-                    style={styles.conversationAvatarImage}
-                  />
-                ) : (
-                  <View style={styles.conversationAvatarPlaceholder}>
-                    <Ionicons name="person" size={40} color={colors.textSecondary} />
-                  </View>
-                )}
-              </View>
-              <View style={styles.conversationNameRow}>
-                <Text style={styles.conversationName}>{displayName}</Text>
-                {info.dmUser!.status_emoji && (
-                  <Text style={styles.conversationStatus}>{info.dmUser!.status_emoji}</Text>
-                )}
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('UserProfile', { slug, userId: info.dmUser!.id })}
+              >
+                <View style={styles.conversationAvatar}>
+                  {info.dmUser!.avatar_url ? (
+                    <Image
+                      source={fileSource(info.dmUser!.avatar_url)}
+                      style={styles.conversationAvatarImage}
+                    />
+                  ) : (
+                    <View style={styles.conversationAvatarPlaceholder}>
+                      <Ionicons name="person" size={40} color={colors.textSecondary} />
+                    </View>
+                  )}
+                </View>
+                <View style={styles.conversationNameRow}>
+                  <Text style={styles.conversationName}>{displayName}</Text>
+                  {info.dmUser!.status_emoji && (
+                    <Text style={styles.conversationStatus}>{info.dmUser!.status_emoji}</Text>
+                  )}
+                </View>
+              </Pressable>
               <Text style={styles.conversationDesc}>
                 This is the very beginning of your direct message history with {displayName}. Only the two of you are in this conversation.
               </Text>
@@ -2128,7 +2133,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
                           dmUser: { id: person.id, name: person.name, avatar_url: person.avatar_url, status_emoji: person.status_emoji },
                         });
                       } catch (e) {
-                        Alert.alert('Error', (e as Error).message || 'Could not open the conversation');
+                        confirmAlert('Error', (e as Error).message || 'Could not open the conversation');
                       }
                     }}
                     style={styles.action}

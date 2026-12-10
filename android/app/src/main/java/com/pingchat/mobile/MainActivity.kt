@@ -19,14 +19,28 @@ open class MainActivity : ReactActivity() {
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       object : DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled) {
-        /** Opened by a buzz notification: the app gets the buzz's title and text, to show the alert at once. */
+        /** Opened by a buzz, or by tapping Join on the native incoming-call screen: the app gets enough
+         *  to show its own alert or ring sheet at once, instead of waiting to be told again. */
         override fun getLaunchOptions(): android.os.Bundle? {
-          val batch = this@MainActivity.intent?.getStringExtra("buzz_batch") ?: return null
+          val intent = this@MainActivity.intent
+          val batch = intent?.getStringExtra("buzz_batch")
+          val channelId = intent?.getIntExtra("huddle_channel_id", -1)?.takeIf { it != -1 }
 
-          return android.os.Bundle().apply {
-            putString("buzz_batch", batch)
-            putString("buzz_title", this@MainActivity.intent?.getStringExtra("buzz_title"))
-            putString("buzz_body", this@MainActivity.intent?.getStringExtra("buzz_body"))
+          return when {
+            batch != null -> android.os.Bundle().apply {
+              putString("buzz_batch", batch)
+              putString("buzz_title", intent.getStringExtra("buzz_title"))
+              putString("buzz_body", intent.getStringExtra("buzz_body"))
+            }
+            channelId != null -> android.os.Bundle().apply {
+              putInt("huddle_channel_id", channelId)
+              putString("huddle_slug", intent?.getStringExtra("huddle_slug"))
+              putString("huddle_title", intent?.getStringExtra("huddle_title"))
+              putString("huddle_by_name", intent?.getStringExtra("huddle_by_name"))
+              val byId = intent?.getIntExtra("huddle_by_id", -1)?.takeIf { it != -1 }
+              if (byId != null) putInt("huddle_by_id", byId)
+            }
+            else -> null
           }
         }
       }
@@ -41,7 +55,7 @@ open class MainActivity : ReactActivity() {
     super.onCreate(null)
   }
 
-  /** With the app in front, the buzz alert inside it rings; the native alarm steps aside. */
+  /** With the app in front, the buzz alert (or the huddle ring sheet) inside it rings; the native alarm steps aside. */
   override fun onResume() {
     super.onResume()
     BuzzRinger.visibleScreens++
@@ -52,6 +66,14 @@ open class MainActivity : ReactActivity() {
       android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ BuzzRinger.stop(applicationContext) }, 1000)
     } else {
       BuzzRinger.stop(this)
+    }
+
+    // Same idea, opened by tapping Join on the native incoming-call screen: the in-app ring sheet takes over.
+    if (intent?.hasExtra("huddle_channel_id") == true) {
+      val channelId = intent?.getIntExtra("huddle_channel_id", -1)?.takeIf { it != -1 }
+      android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ CallRinger.stop(applicationContext, channelId) }, 1000)
+    } else {
+      CallRinger.stop(this)
     }
   }
 

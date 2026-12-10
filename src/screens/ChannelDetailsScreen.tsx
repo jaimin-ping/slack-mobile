@@ -1,11 +1,12 @@
 import { errorCodes, isErrorWithCode, pick as pickDocument } from '@react-native-documents/picker';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Linking, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '../Ionicons';
 import { api, Channel, getSession, Message, personName, User } from '../api';
 import { CHANNEL_NAME_MAX, formatChannelName } from '../channelName';
+import { confirmAlert } from '../confirm';
 import { openAttachment } from '../files';
 import { RootStack } from '../navigation';
 import { Avatar, RichText, useKeyboardHeight, useTheme } from '../ui';
@@ -205,7 +206,7 @@ export default function ChannelDetailsScreen({ navigation, route }: NativeStackS
   };
 
   const confirm = (heading: string, message: string, action: string, onYes: () => void) =>
-    Alert.alert(heading, message, [{ text: 'Cancel', style: 'cancel' }, { text: action, style: 'destructive', onPress: onYes }]);
+    confirmAlert(heading, message, [{ text: 'Cancel', style: 'cancel' }, { text: action, style: 'destructive', onPress: onYes }]);
 
   const memberIds = details?.member_ids ?? [];
   const members = people
@@ -792,7 +793,7 @@ export function EditChannelScreen({ navigation, route }: NativeStackScreenProps<
       await api(base, 'PATCH', { description: description.trim() || null, topic: topic.trim() || null });
       navigation.goBack();
     } catch (e) {
-      Alert.alert('Error', (e as Error).message);
+      confirmAlert('Error', (e as Error).message);
     } finally {
       setSaving(false);
     }
@@ -862,7 +863,7 @@ export function AddPeopleScreen({ navigation, route }: NativeStackScreenProps<Ro
       await api(`${base}/members`, 'POST', { member_ids: picked });
       navigation.goBack();
     } catch (e) {
-      Alert.alert('Error', (e as Error).message);
+      confirmAlert('Error', (e as Error).message);
     } finally {
       setSaving(false);
     }
@@ -1219,7 +1220,7 @@ export function ChannelSettingsScreen({ navigation, route }: NativeStackScreenPr
   const notifyLabel = { all: 'All new posts', mentions: 'Just mentions', nothing: 'Mute conversation' }[channel?.notify_level ?? 'mentions'];
 
   const confirm = (heading: string, message: string, action: string, onYes: () => void) =>
-    Alert.alert(heading, message, [{ text: 'Cancel', style: 'cancel' }, { text: action, style: 'destructive', onPress: onYes }]);
+    confirmAlert(heading, message, [{ text: 'Cancel', style: 'cancel' }, { text: action, style: 'destructive', onPress: onYes }]);
 
   const toggleStar = () => {
     setOverflowOpen(false);

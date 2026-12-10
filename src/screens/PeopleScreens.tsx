@@ -1,9 +1,10 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, Channel, getSession, groupDmName, personName, User } from '../api';
+import { confirmAlert } from '../confirm';
 import { openAttachment } from '../files';
 import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { RootStack } from '../navigation';
@@ -96,7 +97,7 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
         dmUser: { id: person.id, name: person.name, avatar_url: person.avatar_url, status_emoji: person.status_emoji },
       });
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not open the conversation');
+      confirmAlert('Error', (e as Error).message || 'Could not open the conversation');
     } finally {
       setBusy(false);
     }
@@ -110,7 +111,7 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
       const channelId = await openDm(person);
       navigation.navigate('Huddle', { slug, channelId, title: personName(person) });
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not start the huddle');
+      confirmAlert('Error', (e as Error).message || 'Could not start the huddle');
     } finally {
       setBusy(false);
     }
@@ -205,7 +206,7 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
           accessibilityRole="button"
           onPress={() =>
             openAttachment({ url: person.name_recording_url as string, name: `${person.name}.webm`, kind: 'audio', mime: 'audio/*' }).catch(
-              (e) => Alert.alert('Error', (e as Error).message || 'Could not play the recording'),
+              (e) => confirmAlert('Error', (e as Error).message || 'Could not play the recording'),
             )
           }
           style={styles.hearCard}
@@ -498,7 +499,7 @@ export function EditProfileScreen({ navigation }: NativeStackScreenProps<RootSta
   };
 
   const removePhoto = () =>
-    Alert.alert('Remove photo', 'Your photo will be replaced by your initial.', [
+    confirmAlert('Remove photo', 'Your photo will be replaced by your initial.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove',
@@ -556,7 +557,7 @@ export function EditProfileScreen({ navigation }: NativeStackScreenProps<RootSta
   };
 
   const removeRecording = () =>
-    Alert.alert('Remove name recording', 'People will no longer hear how to say your name.', [
+    confirmAlert('Remove name recording', 'People will no longer hear how to say your name.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Remove',

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { api, ApiError } from '../api';
+import { confirmAlert } from '../confirm';
 import { ThemeColors } from '../theme';
 import { Avatar, useTheme } from '../ui';
 import { LeaveChangeItem, LeaveItem } from './cardTypes';
@@ -120,7 +121,7 @@ export default function LeaveRow({
   const shownChanges = [...changes.filter((change) => change.status === 'pending'), ...changes.filter((change) => change.status === 'approved' || change.status === 'rejected').slice(0, 3)];
 
   const cancel = () =>
-    Alert.alert(
+    confirmAlert(
       'Cancel this leave request?',
       `${type.label} · ${leave.dates_label}. ${leave.status === 'approved' ? 'It was already approved; HR and the people you told are told it’s off.' : 'The request is withdrawn before anyone decides.'}`,
       [

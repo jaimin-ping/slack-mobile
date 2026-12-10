@@ -1,10 +1,11 @@
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { api, getSession, personName, User } from '../api';
+import { api, deleteAccount, getSession, personName, User } from '../api';
+import { confirmAlert } from '../confirm';
 import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { RootStack } from '../navigation';
 import { ThemeColors } from '../theme';
@@ -153,10 +154,31 @@ export function ProfileScreen({ onSignOut }: { onSignOut: () => void }) {
   };
 
   const confirmSignOut = () =>
-    Alert.alert('Sign out', 'You will need to sign in again on this phone.', [
+    confirmAlert('Sign out', 'You will need to sign in again on this phone.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign out', style: 'destructive', onPress: onSignOut },
     ]);
+
+  const deleteMyAccount = async () => {
+    setBusy(true);
+    try {
+      await deleteAccount();
+      await onSignOut();
+    } catch (e) {
+      setBusy(false);
+      confirmAlert('Could not delete your account', (e as Error).message || 'Something went wrong. Try again.');
+    }
+  };
+
+  const confirmDeleteAccount = () =>
+    confirmAlert(
+      'Delete your account',
+      'This permanently deletes your account and cannot be undone. Your messages stay in their conversations, shown as from a deleted user.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete account', style: 'destructive', onPress: deleteMyAccount },
+      ],
+    );
 
   if (!me) {
     return (
@@ -243,9 +265,13 @@ export function ProfileScreen({ onSignOut }: { onSignOut: () => void }) {
           <Row colors={colors} icon="settings-outline" onPress={() => navigation.navigate('Preferences')} title="Preferences" />
         </View>
 
-        <Pressable accessibilityRole="button" onPress={confirmSignOut} style={styles.signOut}>
+        <Pressable accessibilityRole="button" disabled={busy} onPress={confirmSignOut} style={styles.signOut}>
           <Ionicons name="log-out-outline" size={20} color={colors.danger} />
           <Text style={styles.signOutText}>Sign out</Text>
+        </Pressable>
+
+        <Pressable accessibilityRole="button" disabled={busy} onPress={confirmDeleteAccount} style={styles.deleteAccount}>
+          <Text style={styles.deleteAccountText}>Delete account</Text>
         </Pressable>
       </ScrollView>
 
@@ -431,6 +457,8 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 13,
     },
     signOutText: { color: colors.danger, fontSize: 16, fontWeight: '700' },
+    deleteAccount: { alignItems: 'center', paddingVertical: 14 },
+    deleteAccountText: { color: colors.muted, fontSize: 14, fontWeight: '600' },
     toast: { alignItems: 'center', left: 16, position: 'absolute', right: 16 },
     toastText: {
       backgroundColor: colors.text,

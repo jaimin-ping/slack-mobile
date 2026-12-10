@@ -3,9 +3,10 @@ import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, getSession, User } from '../api';
+import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -57,8 +58,8 @@ export default function MoreTab({ slug }: { slug: string }) {
 
   const markAllRead = () =>
     api(`/w/${slug}/read-all`, 'POST')
-      .then(() => Alert.alert('Done', 'Everything is marked as read.'))
-      .catch((e) => Alert.alert('Error', (e as Error).message || 'Could not mark everything as read'));
+      .then(() => confirmAlert('Done', 'Everything is marked as read.'))
+      .catch((e) => confirmAlert('Error', (e as Error).message || 'Could not mark everything as read'));
 
   return (
     <View style={styles.container}>

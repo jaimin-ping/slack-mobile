@@ -123,4 +123,23 @@ object BuzzApi {
       Result.Failed("No connection. Try again")
     }
   }
+
+  /** Declines an incoming huddle call from native code. Call it off the main thread. */
+  fun declineHuddle(context: Context, slug: String, channelId: Int, to: Int): Boolean {
+    val login = login(context.applicationContext) ?: return false
+
+    return try {
+      val (code, _) = call(
+        login,
+        "POST",
+        "/w/$slug/c/$channelId/huddle/reply",
+        JSONObject().put("to", to).put("status", "declined").toString(),
+      )
+
+      code in 200..299
+    } catch (e: Exception) {
+      Log.w(TAG, "declining the huddle failed", e)
+      false
+    }
+  }
 }

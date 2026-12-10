@@ -66,10 +66,22 @@
         </intent-filter>
       </receiver>
       <receiver android:name=".BuzzStopReceiver" android:exported="false" />
+      <receiver android:name=".CallDeclineReceiver" android:exported="false" />
       <!-- The buzz screen: the phone's own (not React Native), so it opens at once. It turns the screen on and shows over the lock
            screen, in a task of its own so it never drags the app's screens along. -->
       <activity
         android:name=".BuzzAlertActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:launchMode="singleTask"
+        android:taskAffinity=""
+        android:screenOrientation="portrait"
+        android:showWhenLocked="true"
+        android:turnScreenOn="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+      <!-- The incoming-huddle-call screen: the phone's own (not React Native), same idea as BuzzAlertActivity. -->
+      <activity
+        android:name=".IncomingCallActivity"
         android:exported="false"
         android:excludeFromRecents="true"
         android:launchMode="singleTask"

@@ -5,14 +5,13 @@ import { STATE_ICON, STATE_LABEL, workspaceId } from './attendance';
 
 /**
  * The little icon next to a name for their "My Activity" state today: on leave, arriving late or leaving early (shown instead), or
- * working, at lunch, on a tea break, away, out for work. Nothing for someone who is not working, so a long list stays calm.
+ * working, at lunch, on a tea break, away, out for work, or not working yet.
  */
 export function presenceOf(user: Pick<User, 'attendance'>): { icon: string; label: string } | null {
   const now = user.attendance;
 
   if (!now) return null;
   if (now.flag) return now.flag;
-  if (now.state === 'off') return null;
 
   return { icon: STATE_ICON[now.state], label: STATE_LABEL[now.state] };
 }

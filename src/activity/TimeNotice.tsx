@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { api, ApiError } from '../api';
+import { confirmAlert } from '../confirm';
 import { ThemeColors } from '../theme';
 import { Avatar, useTheme } from '../ui';
 import { NoticeItem } from './cardTypes';
@@ -140,7 +141,7 @@ export function Row({ item, kind, meId, slug, first, showPerson = false, onChang
   const canRemove = item.user?.id === meId && (item.date ?? '') >= isoDay(new Date());
 
   const remove = () =>
-    Alert.alert(`Remove this ${config.lower} heads-up?`, 'HR and the people you told will see it was removed.', [
+    confirmAlert(`Remove this ${config.lower} heads-up?`, 'HR and the people you told will see it was removed.', [
       { text: 'Keep it', style: 'cancel' },
       {
         text: 'Remove',

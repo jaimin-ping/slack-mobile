@@ -3,7 +3,6 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Image,
   ImageStyle,
   Pressable,
@@ -18,6 +17,7 @@ import {
 import { launchImageLibrary } from 'react-native-image-picker';
 import Share from 'react-native-share';
 import { api, ApiError, fileSource, getSession, User } from '../api';
+import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -207,7 +207,7 @@ export function InvitesScreen({ route }: NativeStackScreenProps<RootStack, 'Invi
   };
 
   const cancel = (invite: PendingInvite) =>
-    Alert.alert('Cancel invitation', `${invite.email} will no longer be able to join with this invitation.`, [
+    confirmAlert('Cancel invitation', `${invite.email} will no longer be able to join with this invitation.`, [
       { text: 'Keep', style: 'cancel' },
       {
         text: 'Cancel invitation',
@@ -262,12 +262,12 @@ export function InvitesScreen({ route }: NativeStackScreenProps<RootStack, 'Invi
     try {
       await Share.open({ message: `Join us on Ping Chat: ${url}`, failOnCancel: false });
     } catch (e) {
-      Alert.alert('Could not share', errorText(e));
+      confirmAlert('Could not share', errorText(e));
     }
   };
 
   const turnOff = (link: InviteLink) =>
-    Alert.alert('Turn off invite link', 'Nobody will be able to join with this link any more.', [
+    confirmAlert('Turn off invite link', 'Nobody will be able to join with this link any more.', [
       { text: 'Keep', style: 'cancel' },
       {
         text: 'Turn off',
@@ -531,7 +531,7 @@ export function WorkspaceSettingsScreen({ route }: NativeStackScreenProps<RootSt
   };
 
   const removeIcon = () =>
-    Alert.alert('Remove icon', 'The workspace goes back to its letter icon.', [
+    confirmAlert('Remove icon', 'The workspace goes back to its letter icon.', [
       { text: 'Keep', style: 'cancel' },
       {
         text: 'Remove',
@@ -569,7 +569,7 @@ export function WorkspaceSettingsScreen({ route }: NativeStackScreenProps<RootSt
   };
 
   const removeMember = (member: ManagedMember) =>
-    Alert.alert(
+    confirmAlert(
       'Remove from workspace',
       `${member.name} will lose access to every channel here.${
         member.role === 'admin' ? ' They are an admin.' : ''
@@ -801,7 +801,7 @@ export function CustomEmojiScreen({ route }: NativeStackScreenProps<RootStack, '
   };
 
   const remove = (emoji: CustomEmojiItem) =>
-    Alert.alert('Remove emoji', `:${emoji.name}: will no longer be available.`, [
+    confirmAlert('Remove emoji', `:${emoji.name}: will no longer be available.`, [
       { text: 'Keep', style: 'cancel' },
       {
         text: 'Remove',
@@ -979,7 +979,7 @@ export function GroupsScreen({ route }: NativeStackScreenProps<RootStack, 'Group
   };
 
   const remove = (group: WorkspaceGroup) =>
-    Alert.alert('Delete group', `@${group.handle} will no longer work as a mention.`, [
+    confirmAlert('Delete group', `@${group.handle} will no longer work as a mention.`, [
       { text: 'Keep', style: 'cancel' },
       {
         text: 'Delete',

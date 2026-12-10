@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, Channel, getSession, groupDmName, personName, User } from '../api';
 import { RootStack } from '../navigation';
 import { presenceOf, usePresenceLive } from '../activity/presence';
+import { listenUser } from '../realtime';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 import { setChannelRegistry } from '../workspaceData';
@@ -48,6 +49,20 @@ export default function DMsTab({ slug }: { slug: string }) {
   // Their My Activity state (working, lunch, leave...) changes all day: only the member list is fetched again.
   usePresenceLive(slug, (members) => setData((current) => (current ? { ...current, members } : current)));
 
+  // A DM was read (or marked unread), here or on another of this person's devices: the exact unread
+  // counts come from the server, same as the desktop app, rather than guessed locally.
+  useEffect(() => {
+    return listenUser<{ kind?: 'channel' | 'thread' | 'activity' | 'all' }>('read.changed', (event) => {
+      if (event?.kind === 'channel' || event?.kind === 'all' || !event?.kind) load();
+    });
+  }, [load]);
+
+  // Clears the badge the moment you open it, instead of waiting for the next full reload.
+  const markOpened = (channelId: number) =>
+    setData((current) =>
+      current && { ...current, channels: current.channels.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c)) },
+    );
+
   const openDM = async (person: User) => {
     const dmUser = {
       id: person.id,
@@ -57,6 +72,7 @@ export default function DMsTab({ slug }: { slug: string }) {
     };
     const existing = data?.channels.find((c) => c.dm_user_id === person.id);
     if (existing) {
+      if (existing.unread > 0) markOpened(existing.id);
       navigation.navigate('Chat', { slug, channelId: existing.id, title: person.name, channelType: 'dm', dmUser });
       return;
     }
@@ -64,18 +80,30 @@ export default function DMsTab({ slug }: { slug: string }) {
     navigation.navigate('Chat', { slug, channelId: channel_id, title: person.name, channelType: 'dm', dmUser });
   };
 
-  // Include current user for self-DM, put them first
-  const otherPeople = data?.members.filter((m) => m.id !== me?.id) ?? [];
+  // Most recently active first, so a new message moves its conversation to the top. One with no messages
+  // yet (and no DM channel at all for a person never messaged) sorts by when it was joined, then last.
+  const recency = (channel: Pick<Channel, 'last_message_at' | 'joined_at'> | undefined) => {
+    const at = channel?.last_message_at ?? channel?.joined_at;
+
+    return at ? new Date(at).getTime() : -1;
+  };
+
+  // Include current user for self-DM, put them first; everyone else by most recent message.
+  const otherPeople = (data?.members.filter((m) => m.id !== me?.id) ?? []).sort(
+    (a, b) => recency(data?.channels.find((c) => c.dm_user_id === b.id)) - recency(data?.channels.find((c) => c.dm_user_id === a.id)),
+  );
   const selfUser = data?.members.find((m) => m.id === me?.id);
   const everyone = selfUser ? [selfUser, ...otherPeople] : otherPeople;
   const needle = term.trim().toLowerCase();
-  const groups = (data?.channels ?? []).filter(
-    (channel) =>
-      channel.dm_user_id === null &&
-      !!channel.dm_user_ids?.length &&
-      (!channel.hidden || channel.unread > 0) &&
-      (!needle || groupDmName(channel, data?.members ?? []).toLowerCase().includes(needle)),
-  );
+  const groups = (data?.channels ?? [])
+    .filter(
+      (channel) =>
+        channel.dm_user_id === null &&
+        !!channel.dm_user_ids?.length &&
+        (!channel.hidden || channel.unread > 0) &&
+        (!needle || groupDmName(channel, data?.members ?? []).toLowerCase().includes(needle)),
+    )
+    .sort((a, b) => recency(b) - recency(a));
   const people = needle
     ? everyone.filter((person) => person.name.toLowerCase().includes(needle) || person.email?.toLowerCase().includes(needle))
     : everyone;
@@ -128,7 +156,10 @@ export default function DMsTab({ slug }: { slug: string }) {
             <Pressable
               key={group.id}
               style={styles.dmRow}
-              onPress={() => navigation.navigate('Chat', { slug, channelId: group.id, title, channelType: 'dm' })}
+              onPress={() => {
+                if (group.unread > 0) markOpened(group.id);
+                navigation.navigate('Chat', { slug, channelId: group.id, title, channelType: 'dm' });
+              }}
             >
               <View style={[styles.groupAvatar, { backgroundColor: colors.inputBg }]}>
                 <Ionicons name="people" size={22} color={colors.textSecondary} />

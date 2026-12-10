@@ -70,6 +70,10 @@ export interface Channel {
   muted?: boolean;
   /** An app's conversation ("ping_team"): read-only, listed under Apps. */
   app?: string | null;
+  /** When the last message was sent here, for ordering the sidebar by recent activity. */
+  last_message_at?: string | null;
+  /** When I joined (or this DM/channel was created): the fallback order for one with no messages yet. */
+  joined_at?: string | null;
 }
 
 /** The title of a group DM: the other people's names, joined with commas. */
@@ -361,6 +365,14 @@ export async function setSession(next: Session): Promise<void> {
 
 export async function logout(): Promise<void> {
   await api('/logout', 'POST').catch(() => {});
+  session = null;
+  await store.clear();
+  await clearLastWorkspace();
+}
+
+/** Deletes the account itself (Google Play and the App Store both require this, not just a sign-out). */
+export async function deleteAccount(): Promise<void> {
+  await api('/me', 'DELETE');
   session = null;
   await store.clear();
   await clearLastWorkspace();

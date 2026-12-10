@@ -1,7 +1,8 @@
 import notifee, { AuthorizationStatus } from '@notifee/react-native';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, AppState, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { AppState, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { api, User } from '../api';
+import { confirmAlert } from '../confirm';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStack } from '../navigation';
@@ -76,7 +77,7 @@ export default function NotificationsScreen() {
       await loadMe();
       setNote(done);
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not save');
+      confirmAlert('Error', (e as Error).message || 'Could not save');
     }
   };
 
@@ -110,7 +111,7 @@ export default function NotificationsScreen() {
       await loadMe();
       setNote(minutes ? `Notifications paused for ${label}.` : 'Notifications resumed.');
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not change the pause');
+      confirmAlert('Error', (e as Error).message || 'Could not change the pause');
     }
   };
 
@@ -131,7 +132,7 @@ export default function NotificationsScreen() {
       if (kind !== 'ringback') await applySoundChoice(kind, option.id);
       setNote(`${SOUND_TITLES[kind]} set to ${option.label}.`);
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not change the sound');
+      confirmAlert('Error', (e as Error).message || 'Could not change the sound');
     }
   };
 
@@ -145,7 +146,7 @@ export default function NotificationsScreen() {
       await showTestNotification(kind);
       setNote(`A test ${kind === 'message' ? 'message' : 'call'} notification was sent to this phone.`);
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not show the notification');
+      confirmAlert('Error', (e as Error).message || 'Could not show the notification');
     }
   };
 
@@ -290,7 +291,7 @@ export default function NotificationsScreen() {
                       showTestBuzz();
                       setNote('The buzz alert is on screen. Answer it to close it.');
                     } catch (e) {
-                      Alert.alert('Error', (e as Error).message || 'Could not schedule the test buzz');
+                      confirmAlert('Error', (e as Error).message || 'Could not schedule the test buzz');
                     }
                   }}
                 >

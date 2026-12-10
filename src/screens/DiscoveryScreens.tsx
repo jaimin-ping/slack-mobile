@@ -3,7 +3,6 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Modal,
   PanResponder,
@@ -17,6 +16,7 @@ import {
 } from 'react-native';
 import Ionicons from '../Ionicons';
 import { api, Attachment, Channel, Message, personName, User } from '../api';
+import { confirmAlert } from '../confirm';
 import { openAttachment } from '../files';
 import { RootStack } from '../navigation';
 import { isCalendarDate } from '../dates';
@@ -245,7 +245,7 @@ export function SearchResultsScreen({ navigation, route }: NativeStackScreenProp
         dmUser: { id: person.id, name: person.name, avatar_url: person.avatar_url, status_emoji: person.status_emoji },
       });
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not open the conversation');
+      confirmAlert('Error', (e as Error).message || 'Could not open the conversation');
     }
   };
 
@@ -386,7 +386,7 @@ export function SearchResultsScreen({ navigation, route }: NativeStackScreenProp
             <View style={styles.hit}>
               <Pressable
                 accessibilityHint="Opens the file in another app"
-                onPress={() => openAttachment(item).catch((e) => Alert.alert('Error', (e as Error).message))}
+                onPress={() => openAttachment(item).catch((e) => confirmAlert('Error', (e as Error).message))}
                 style={styles.fileMain}
               >
                 <Ionicons name={item.is_image ? 'image-outline' : 'document-outline'} size={22} color={colors.textSecondary} />
@@ -627,7 +627,7 @@ export function UnreadsScreen({ navigation, route }: NativeStackScreenProps<Root
       await api(`/w/${slug}/c/${group.channel_id}/read`, 'POST');
       setGroups((current) => (current ?? []).filter((item) => item.channel_id !== group.channel_id));
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not mark it as read');
+      confirmAlert('Error', (e as Error).message || 'Could not mark it as read');
     }
   };
 
@@ -636,7 +636,7 @@ export function UnreadsScreen({ navigation, route }: NativeStackScreenProps<Root
       await api(`/w/${slug}/read-all`, 'POST');
       setGroups([]);
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not mark everything as read');
+      confirmAlert('Error', (e as Error).message || 'Could not mark everything as read');
     }
   };
 

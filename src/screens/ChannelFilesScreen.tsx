@@ -1,8 +1,9 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Linking, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Linking, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '../Ionicons';
 import { api, Attachment } from '../api';
+import { confirmAlert } from '../confirm';
 import { openAttachment } from '../files';
 import { RootStack } from '../navigation';
 import { AuthImage, time, useTheme } from '../ui';
@@ -114,7 +115,7 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
         renderItem={({ item }) => (
           <View style={styles.row}>
             <Pressable
-              onPress={() => openAttachment(item).catch((e) => Alert.alert('Error', (e as Error).message))}
+              onPress={() => openAttachment(item).catch((e) => confirmAlert('Error', (e as Error).message))}
               style={styles.main}
             >
               <Ionicons name={item.is_image ? 'image-outline' : 'document-outline'} size={20} color={colors.textSecondary} />
@@ -140,7 +141,7 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
         numColumns={3}
         renderItem={({ item }) => (
           <Pressable
-            onPress={() => (item.is_image ? openImage(item) : openAttachment(item).catch((e) => Alert.alert('Error', (e as Error).message)))}
+            onPress={() => (item.is_image ? openImage(item) : openAttachment(item).catch((e) => confirmAlert('Error', (e as Error).message)))}
             style={styles.mediaCell}
           >
             {item.is_image ? (

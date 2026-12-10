@@ -2,6 +2,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import Ionicons from '../Ionicons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, Vibration, View } from 'react-native';
+import InCallManager from 'react-native-incall-manager';
 import { startRing, stopRing } from '../ringtone';
 import { api, ApiError, getSession } from '../api';
 import { setActiveHuddle } from '../huddleRing';
@@ -72,6 +73,7 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
   const [hand, setHand] = useState(false);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
   const [sharingScreen, setSharingScreen] = useState(false);
+  const [speakerOn, setSpeakerOn] = useState(true);
   const videoKind = useRef<'camera' | 'screen' | null>(null);
   const [localStream, setLocalStream] = useState<Stream | null>(null);
   const [remoteVideo, setRemoteVideo] = useState<Record<number, Stream>>({});
@@ -190,6 +192,11 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
         audio.current.getAudioTracks().forEach((track: Track) => track.stop());
         return;
       }
+
+      // Routes audio to the loudspeaker by default (a huddle is a group conversation, not a private
+      // phone call against the ear); the control bar's speaker button can switch it back.
+      InCallManager.start({ media: route.params.camera ? 'video' : 'audio' });
+      InCallManager.setForceSpeakerphoneOn(true);
 
       // Choices made on the incoming-huddle sheet: join muted, or with the camera on.
       if (route.params.mic === false) {
@@ -500,6 +507,8 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
       if (left.current) return;
       left.current = true;
 
+      InCallManager.stop();
+
       if (heartbeat) clearInterval(heartbeat);
 
       // Tell the others at once, then let the server close its record.
@@ -635,6 +644,12 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
     handRef.current = next;
     setHand(next);
     announce.current();
+  };
+
+  const toggleSpeaker = () => {
+    const next = !speakerOn;
+    InCallManager.setForceSpeakerphoneOn(next);
+    setSpeakerOn(next);
   };
 
   const react = (emoji: string) => {
@@ -829,6 +844,14 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
           style={[styles.control, muted && styles.controlOff]}
         >
           <Ionicons name={muted ? 'mic-off' : 'mic'} size={22} color="#ffffff" />
+        </Pressable>
+        <Pressable
+          accessibilityLabel={speakerOn ? 'Turn off speaker' : 'Turn on speaker'}
+          accessibilityRole="button"
+          onPress={toggleSpeaker}
+          style={[styles.control, !speakerOn && styles.controlOff]}
+        >
+          <Ionicons name={speakerOn ? 'volume-high' : 'volume-mute'} size={22} color="#ffffff" />
         </Pressable>
         <Pressable
           accessibilityLabel={localStream ? 'Stop video' : 'Start video'}

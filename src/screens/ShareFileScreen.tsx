@@ -2,7 +2,6 @@ import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert,
   FlatList,
   Pressable,
   StyleSheet,
@@ -12,6 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, Channel, User, getSession } from '../api';
+import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -110,10 +110,10 @@ export default function ShareFileScreen({
 
       await api(`/attachments/${fileId}/share`, 'POST', { share_to });
 
-      Alert.alert('Shared', `File shared with ${selectedTargets.length} recipient(s)`);
+      confirmAlert('Shared', `File shared with ${selectedTargets.length} recipient(s)`);
       navigation.goBack();
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not share the file');
+      confirmAlert('Error', (e as Error).message || 'Could not share the file');
     } finally {
       setSending(false);
     }

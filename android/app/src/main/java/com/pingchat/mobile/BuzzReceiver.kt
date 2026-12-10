@@ -47,6 +47,22 @@ class BuzzReceiver : BroadcastReceiver() {
         BuzzRinger.stop(context, batch)
       }
 
+      // The current shape of a huddle ring: data only (see PhonePushSender), so this draws the call
+      // screen and rings it itself, the same way a buzz does.
+      kind == "huddle" -> {
+        val channelId = extras.getString("channel_id")?.toIntOrNull() ?: return
+
+        CallRinger.ring(
+          context,
+          title ?: "🎧 Incoming huddle",
+          body ?: "Huddle · tap to join",
+          channelId,
+          slug,
+          extras.getString("by_id")?.toIntOrNull(),
+          extras.getString("by_name"),
+        )
+      }
+
       // The older shape: Firebase shows this notification itself. A server that has not been updated sends a buzz as a call
       // (kind = "huddle") or with no kind at all, both with the tag "buzz-<batch>". The current server's notification-only
       // buzz for someone with notifications paused has a batch in its data and must not ring, so it is left out here.

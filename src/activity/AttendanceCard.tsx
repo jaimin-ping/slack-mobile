@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { confirmAlert } from '../confirm';
 import { ThemeColors } from '../theme';
 import { useTheme } from '../ui';
 import { AttendanceApi, BreakType, ENTRY_COLOR, ENTRY_ICON, Place, STATE_ICON, STATE_LABEL } from './attendance';
@@ -52,7 +53,7 @@ export default function AttendanceCard({ attendance }: { attendance: AttendanceA
   const place = data.location ?? null;
 
   const endDay = () =>
-    Alert.alert('End your day?', 'End your day and check out now?', [
+    confirmAlert('End your day?', 'End your day and check out now?', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'End day', style: 'destructive', onPress: () => attendance.checkOut() },
     ]);

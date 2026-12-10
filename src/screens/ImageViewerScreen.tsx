@@ -6,7 +6,6 @@ import { useMemo, useState } from 'react';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import Share from 'react-native-share';
 import {
-  Alert,
   PermissionsAndroid,
   Platform,
   Dimensions,
@@ -22,6 +21,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, fileSource } from '../api';
+import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
 import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -62,7 +62,7 @@ export default function ImageViewerScreen({
     } catch (e) {
       // Closing the share sheet rejects with a "User did not share" message.
       if (!/did not share|cancel/i.test((e as Error)?.message ?? '')) {
-        Alert.alert('Error', 'Could not share the file');
+        confirmAlert('Error', 'Could not share the file');
       }
     }
   };
@@ -75,7 +75,7 @@ export default function ImageViewerScreen({
   const handleCopyLink = async () => {
     setShowMenu(false);
     Clipboard.setString(imageUri);
-    Alert.alert('Copied', 'Link copied to clipboard');
+    confirmAlert('Copied', 'Link copied to clipboard');
   };
 
   const handleViewInBrowser = () => {
@@ -93,16 +93,16 @@ export default function ImageViewerScreen({
         const status = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.WRITE_EXTERNAL_STORAGE);
 
         if (status !== PermissionsAndroid.RESULTS.GRANTED) {
-          Alert.alert('Permission needed', 'Please grant permission to save photos');
+          confirmAlert('Permission needed', 'Please grant permission to save photos');
           return;
         }
       }
 
       const uri = await downloadToCache();
       await CameraRoll.saveAsset(uri, { type: 'photo' });
-      Alert.alert('Downloaded', 'Image saved to gallery');
+      confirmAlert('Downloaded', 'Image saved to gallery');
     } catch {
-      Alert.alert('Error', 'Could not download the file');
+      confirmAlert('Error', 'Could not download the file');
     } finally {
       setDownloading(false);
     }
@@ -112,9 +112,9 @@ export default function ImageViewerScreen({
     setShowMenu(false);
     try {
       await api('/todos', 'POST', { title: `Follow up: ${name}`, linked_type: 'attachment', linked_id: fileId });
-      Alert.alert('Added', 'Added to your to-dos');
+      confirmAlert('Added', 'Added to your to-dos');
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not add the to-do');
+      confirmAlert('Error', (e as Error).message || 'Could not add the to-do');
     }
   };
 
@@ -122,9 +122,9 @@ export default function ImageViewerScreen({
     setShowMenu(false);
     try {
       await api('/saved-items', 'POST', { saveable_type: 'attachment', saveable_id: fileId });
-      Alert.alert('Saved', 'File saved for later');
+      confirmAlert('Saved', 'File saved for later');
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not save the file');
+      confirmAlert('Error', (e as Error).message || 'Could not save the file');
     }
   };
 
@@ -148,13 +148,13 @@ export default function ImageViewerScreen({
       setName(next);
       setRenaming(false);
     } catch (e) {
-      Alert.alert('Error', (e as Error).message || 'Could not rename the file');
+      confirmAlert('Error', (e as Error).message || 'Could not rename the file');
     }
   };
 
   const handleDeleteFile = () => {
     setShowMenu(false);
-    Alert.alert(
+    confirmAlert(
       'Delete file',
       'Are you sure you want to delete this file?',
       [
@@ -167,7 +167,7 @@ export default function ImageViewerScreen({
               await api(`/attachments/${fileId}`, 'DELETE');
               navigation.goBack();
             } catch (e) {
-              Alert.alert('Error', (e as Error).message || 'Could not delete the file');
+              confirmAlert('Error', (e as Error).message || 'Could not delete the file');
             }
           },
         },
