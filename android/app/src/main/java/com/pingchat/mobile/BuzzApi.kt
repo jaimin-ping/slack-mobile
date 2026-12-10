@@ -124,8 +124,8 @@ object BuzzApi {
     }
   }
 
-  /** Declines an incoming huddle call from native code. Call it off the main thread. */
-  fun declineHuddle(context: Context, slug: String, channelId: Int, to: Int): Boolean {
+  /** Declines (or replies "soon" to) an incoming huddle call from native code. Call it off the main thread. */
+  fun declineHuddle(context: Context, slug: String, channelId: Int, to: Int, status: String = "declined"): Boolean {
     val login = login(context.applicationContext) ?: return false
 
     return try {
@@ -133,7 +133,7 @@ object BuzzApi {
         login,
         "POST",
         "/w/$slug/c/$channelId/huddle/reply",
-        JSONObject().put("to", to).put("status", "declined").toString(),
+        JSONObject().put("to", to).put("status", status).toString(),
       )
 
       code in 200..299

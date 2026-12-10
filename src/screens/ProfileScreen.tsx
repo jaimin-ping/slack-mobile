@@ -12,6 +12,7 @@ import { ThemeColors } from '../theme';
 import { localTimeFor } from '../timezone';
 import { Avatar, useKeyboardHeight, useTheme } from '../ui';
 import { currentSlug } from '../workspaceData';
+import { getCached, setCached } from '../dataCache';
 
 const PRESETS: [string, string][] = [
   ['📅', 'In a meeting'],
@@ -33,6 +34,13 @@ const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 
 type Sheet = 'status' | 'pause' | null;
 
+// What ProfileScreen's own load() fills, cached together under one key. "mine" (status, away, role) comes
+// from the current workspace's bootstrap, so the key includes it; "me" (from /me) is the same everywhere.
+interface MyProfileCache {
+  me: User;
+  mine: User | null;
+}
+
 /** Who I am, how I appear to others, and the quick switches (status, away, pause) in one place. */
 export function ProfileScreen({ onSignOut }: { onSignOut: () => void }) {
   const { colors } = useTheme();
@@ -41,9 +49,10 @@ export function ProfileScreen({ onSignOut }: { onSignOut: () => void }) {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
 
-  const [me, setMe] = useState<User | null>(getSession()?.user ?? null);
+  const profileCacheKey = `myProfile:${currentSlug() ?? 'none'}`;
+  const [me, setMe] = useState<User | null>(() => getCached<MyProfileCache>(profileCacheKey)?.me ?? getSession()?.user ?? null);
   // What the workspace knows about me (status, away, role); /me has the rest.
-  const [mine, setMine] = useState<User | null>(null);
+  const [mine, setMine] = useState<User | null>(() => getCached<MyProfileCache>(profileCacheKey)?.mine ?? null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [emoji, setEmoji] = useState('');
   const [text, setText] = useState('');
@@ -85,6 +94,19 @@ export function ProfileScreen({ onSignOut }: { onSignOut: () => void }) {
       load();
     }, [load]),
   );
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (load() above still runs and brings it current either way).
+  useEffect(() => {
+    const cached = getCached<MyProfileCache>(profileCacheKey);
+    setMe(cached?.me ?? getSession()?.user ?? null);
+    setMine(cached?.mine ?? null);
+  }, [profileCacheKey]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (me) setCached(profileCacheKey, { me, mine });
+  }, [profileCacheKey, me, mine]);
 
   const away = !!mine?.is_away;
   const role = mine?.role;

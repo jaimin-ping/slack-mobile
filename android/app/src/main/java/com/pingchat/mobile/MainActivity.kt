@@ -39,6 +39,7 @@ open class MainActivity : ReactActivity() {
               putString("huddle_by_name", intent?.getStringExtra("huddle_by_name"))
               val byId = intent?.getIntExtra("huddle_by_id", -1)?.takeIf { it != -1 }
               if (byId != null) putInt("huddle_by_id", byId)
+              putBoolean("huddle_speaker", intent?.getBooleanExtra("huddle_speaker", true) ?: true)
             }
             else -> null
           }

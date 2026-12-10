@@ -9,6 +9,7 @@ import { api, Message } from '../api';
 import { RootStack } from '../navigation';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+import { getCached, setCached } from '../dataCache';
 
 // The server answers with a plain list: { id, type, read, message, channel_label }.
 interface ActivityItem {
@@ -38,11 +39,22 @@ export default function ActivityTab({ slug }: { slug: string }) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
 
-  const [activities, setActivities] = useState<ActivityItem[]>([]);
+  const [activities, setActivities] = useState<ActivityItem[]>(() => getCached<ActivityItem[]>(`activity:${slug}`) ?? []);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
   const styles = useMemo(() => createStyles(colors), [colors]);
   const visible = filter === 'all' ? activities : activities.filter((item) => item.type === filter);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (load() below still runs and brings it current either way).
+  useEffect(() => {
+    setActivities(getCached<ActivityItem[]>(`activity:${slug}`) ?? []);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (activities.length) setCached(`activity:${slug}`, activities);
+  }, [slug, activities]);
 
   const load = useCallback(async () => {
     try {

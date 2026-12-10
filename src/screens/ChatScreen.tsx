@@ -45,6 +45,8 @@ import { matchCommands } from '../slashCommands';
 import { searchShortcodes } from '../emojiShortcodes';
 import { deviceTimezone, localTimeFor, timezonesDiffer } from '../timezone';
 import { getChannelMeta, getExtras, getMembers, listChannels, mentionNames } from '../workspaceData';
+import { getCachedMessages, setCachedMessages } from '../messageCache';
+import StartHuddleConfirm from '../StartHuddleConfirm';
 
 const personNameById = (id: number) => {
   const member = getMembers().find((candidate) => candidate.id === id);
@@ -304,8 +306,10 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const base = `/w/${slug}/c/${channelId}/messages`;
 
   const listRef = useRef<FlatList<Row>>(null);
-  const [messages, setMessages] = useState<Message[]>([]);  const [hasMore, setHasMore] = useState(false);
+  const [messages, setMessages] = useState<Message[]>(() => getCachedMessages(channelId, parentId)?.messages ?? []);
+  const [hasMore, setHasMore] = useState(() => getCachedMessages(channelId, parentId)?.hasMore ?? false);
   const [firstUnreadId, setFirstUnreadId] = useState<number | null>(null);
+  const [confirmingHuddle, setConfirmingHuddle] = useState(false);
   const [channelInfo, setChannelInfo] = useState<ChannelInfo | null>(
     channelType ? { type: channelType, dmUser } : null
   );
@@ -596,7 +600,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               <Pressable
                 accessibilityLabel="Huddle"
                 accessibilityRole="button"
-                onPress={() => navigation.navigate('Huddle', { slug, channelId, title })}
+                onPress={() => setConfirmingHuddle(true)}
               >
                 <Ionicons name="headset-outline" size={22} color={colors.text} />
               </Pressable>
@@ -661,9 +665,23 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
     }
   }, [base, channelId, channelInfo, parentId, slug]);
 
+  // Shows whatever was cached for this conversation at once, if this screen is reused for a different
+  // one without unmounting (load() below still runs and brings it current either way).
+  useEffect(() => {
+    const cached = getCachedMessages(channelId, parentId);
+    setMessages(cached?.messages ?? []);
+    setHasMore(cached?.hasMore ?? false);
+  }, [channelId, parentId]);
+
   useEffect(() => {
     load();
   }, [load]);
+
+  // Keeps the cache current for next time, whatever changed the list just now (the initial load, a
+  // realtime message, pagination, an edit, a reaction...) -- no need to touch each of those separately.
+  useEffect(() => {
+    setCachedMessages(channelId, parentId, messages, hasMore);
+  }, [channelId, parentId, messages, hasMore]);
 
   // Scroll to first unread message after messages load
   useEffect(() => {
@@ -1969,6 +1987,29 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
 
       {/* Photos and files live behind the + button, the way Chat hides them. */}
       {canBuzz && <BuzzSend channelId={channelId} initialIds={buzzIds} onClose={() => setBuzzOpen(false)} slug={slug} visible={buzzOpen} />}
+
+      <StartHuddleConfirm
+        onCancel={() => setConfirmingHuddle(false)}
+        onStart={(choice) => {
+          setConfirmingHuddle(false);
+          navigation.navigate('Huddle', {
+            slug,
+            channelId,
+            title,
+            ...choice,
+            invitee: channelInfo?.type === 'dm' && channelInfo.dmUser ? channelInfo.dmUser : undefined,
+          });
+        }}
+        target={
+          confirmingHuddle
+            ? {
+                name: channelInfo?.type === 'dm' && channelInfo.dmUser ? channelInfo.dmUser.name : title,
+                isDm: channelInfo?.type === 'dm',
+                dmUser: channelInfo?.dmUser,
+              }
+            : null
+        }
+      />
 
       <Modal animationType="fade" onRequestClose={() => setChannelMenuOpen(false)} transparent visible={channelMenuOpen}>
         <Pressable onPress={() => setChannelMenuOpen(false)} style={styles.channelMenuBackdrop}>

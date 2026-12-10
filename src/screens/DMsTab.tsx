@@ -9,6 +9,7 @@ import { api, Channel, getSession, groupDmName, personName, User } from '../api'
 import { RootStack } from '../navigation';
 import { presenceOf, usePresenceLive } from '../activity/presence';
 import { listenUser } from '../realtime';
+import { getCached, setCached } from '../dataCache';
 import { Avatar, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 import { setChannelRegistry } from '../workspaceData';
@@ -24,10 +25,21 @@ export default function DMsTab({ slug }: { slug: string }) {
   const { colors } = useTheme();
   const me = getSession()?.user;
 
-  const [data, setData] = useState<DMData | null>(null);
+  const [data, setData] = useState<DMData | null>(() => getCached<DMData>(`dms:${slug}`) ?? null);
   const [refreshing, setRefreshing] = useState(false);
   const [term, setTerm] = useState('');
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (load() below still runs and brings it current either way).
+  useEffect(() => {
+    setData(getCached<DMData>(`dms:${slug}`) ?? null);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (data) setCached(`dms:${slug}`, data);
+  }, [slug, data]);
 
   const load = useCallback(async () => {
     try {
@@ -88,12 +100,13 @@ export default function DMsTab({ slug }: { slug: string }) {
     return at ? new Date(at).getTime() : -1;
   };
 
-  // Include current user for self-DM, put them first; everyone else by most recent message.
   const otherPeople = (data?.members.filter((m) => m.id !== me?.id) ?? []).sort(
     (a, b) => recency(data?.channels.find((c) => c.dm_user_id === b.id)) - recency(data?.channels.find((c) => c.dm_user_id === a.id)),
   );
   const selfUser = data?.members.find((m) => m.id === me?.id);
-  const everyone = selfUser ? [selfUser, ...otherPeople] : otherPeople;
+  // Self-DM (notes to self) always sits at the very bottom of the list, like the web app -- not sorted
+  // by recency with everyone else, so sending yourself a note doesn't move it up the list.
+  const everyone = selfUser ? [...otherPeople, selfUser] : otherPeople;
   const needle = term.trim().toLowerCase();
   const groups = (data?.channels ?? [])
     .filter(

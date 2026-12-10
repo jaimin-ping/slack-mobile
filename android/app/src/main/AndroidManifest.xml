@@ -79,7 +79,8 @@
         android:showWhenLocked="true"
         android:turnScreenOn="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
-      <!-- The incoming-huddle-call screen: the phone's own (not React Native), same idea as BuzzAlertActivity. -->
+      <!-- The incoming-huddle-call screen: the phone's own (not React Native), same idea as BuzzAlertActivity.
+           Not showWhenLocked: on a locked phone this waits behind the phone's own unlock prompt, same as real Slack. -->
       <activity
         android:name=".IncomingCallActivity"
         android:exported="false"
@@ -87,7 +88,6 @@
         android:launchMode="singleTask"
         android:taskAffinity=""
         android:screenOrientation="portrait"
-        android:showWhenLocked="true"
         android:turnScreenOn="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
       <!-- Opened by a buzz's full-screen notification: turns the screen on and shows over the lock screen. -->

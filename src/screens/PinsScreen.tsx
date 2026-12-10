@@ -9,6 +9,7 @@ import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
 import { Avatar, RichText, time, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+import { getCached, setCached } from '../dataCache';
 
 const tomorrowAtNine = () => {
   const at = new Date();
@@ -43,7 +44,7 @@ export default function PinsScreen({ navigation, route }: NativeStackScreenProps
   const { slug, channelId, title } = route.params;
   const base = `/w/${slug}/c/${channelId}`;
 
-  const [pins, setPins] = useState<Message[] | null>(null);
+  const [pins, setPins] = useState<Message[] | null>(() => getCached<Message[]>(`pins:${channelId}`) ?? null);
   const [menuFor, setMenuFor] = useState<Message | null>(null);
   const [remindFor, setRemindFor] = useState<Message | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -60,6 +61,17 @@ export default function PinsScreen({ navigation, route }: NativeStackScreenProps
   useEffect(() => {
     load();
   }, [load]);
+
+  // Shows whatever was cached for this channel at once, if this screen is reused for a different one
+  // without unmounting (load() above still runs and brings it current either way).
+  useEffect(() => {
+    setPins(getCached<Message[]>(`pins:${channelId}`) ?? null);
+  }, [channelId]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (pins && pins.length) setCached(`pins:${channelId}`, pins);
+  }, [channelId, pins]);
 
   const run = async (work: () => Promise<unknown>, done?: string) => {
     setMenuFor(null);
@@ -129,12 +141,18 @@ export default function PinsScreen({ navigation, route }: NativeStackScreenProps
         renderItem={({ item }) => (
           <View style={styles.card}>
             <View style={styles.head}>
-              <Avatar user={item.user} size={32} />
-              <View style={styles.grow}>
-                <Text style={styles.name}>
-                  {personName(item.user)} <Text style={styles.time}>{new Date(item.created_at).toLocaleDateString()} {time(item.created_at)}</Text>
-                </Text>
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('UserProfile', { slug, userId: item.user.id })}
+                style={styles.grow}
+              >
+                <View style={{ alignItems: 'center', flexDirection: 'row', gap: 10 }}>
+                  <Avatar user={item.user} size={32} />
+                  <Text style={styles.name}>
+                    {personName(item.user)} <Text style={styles.time}>{new Date(item.created_at).toLocaleDateString()} {time(item.created_at)}</Text>
+                  </Text>
+                </View>
+              </Pressable>
               <Pressable accessibilityLabel="More actions" onPress={() => setMenuFor(item)}>
                 <Ionicons name="ellipsis-vertical" size={20} color={colors.textSecondary} />
               </Pressable>

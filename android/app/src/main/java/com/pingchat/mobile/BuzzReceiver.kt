@@ -63,6 +63,15 @@ class BuzzReceiver : BroadcastReceiver() {
         )
       }
 
+      // The caller hung up (or the huddle otherwise ended) before this phone answered: silence the
+      // ring and close the call screen if it is still showing (Huddle::announceEnded on the server).
+      kind == "huddle_end" -> {
+        val channelId = extras.getString("channel_id")?.toIntOrNull()
+
+        Log.d(TAG, "huddle $channelId ended before this phone answered: stopping the ring")
+        CallRinger.stop(context, channelId)
+      }
+
       // The older shape: Firebase shows this notification itself. A server that has not been updated sends a buzz as a call
       // (kind = "huddle") or with no kind at all, both with the tag "buzz-<batch>". The current server's notification-only
       // buzz for someone with notifications paused has a batch in its data and must not ring, so it is left out here.

@@ -13,6 +13,8 @@ import { deviceTimezone, localTimeFor } from '../timezone';
 import { Avatar, useKeyboardHeight, useTheme } from '../ui';
 import { cancelClip, clock, startClip, stopClip } from '../audioClips';
 import { currentSlug, getMembers } from '../workspaceData';
+import { getCached, setCached } from '../dataCache';
+import StartHuddleConfirm from '../StartHuddleConfirm';
 
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 const PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
@@ -40,6 +42,12 @@ function startDateText(iso: string): string {
   return `${date} (${parts.length ? `${parts.join(' ')} ago` : 'this month'})`;
 }
 
+// What UserProfileScreen's own load() fills, cached together under one key (it is loaded together, so it is cached together).
+interface ProfilePeopleCache {
+  people: User[];
+  channels: Channel[];
+}
+
 // ---------------------------------------------------------------------------
 // Full profile of one person
 // ---------------------------------------------------------------------------
@@ -51,11 +59,12 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
   const { slug, userId } = route.params;
   const me = getSession()?.user;
 
-  const [people, setPeople] = useState<User[]>(getMembers());
-  const [channels, setChannels] = useState<Channel[]>([]);
+  const [people, setPeople] = useState<User[]>(() => getCached<ProfilePeopleCache>(`profile:${slug}`)?.people ?? getMembers());
+  const [channels, setChannels] = useState<Channel[]>(() => getCached<ProfilePeopleCache>(`profile:${slug}`)?.channels ?? []);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirmingHuddle, setConfirmingHuddle] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -73,6 +82,21 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
   useEffect(() => {
     load();
   }, [load]);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different
+  // person's profile in the same workspace without unmounting (load() above still runs and brings it
+  // current either way). The fetch is for the whole workspace's members and channels, not just this
+  // person, so the cache key is the workspace, not the userId being viewed.
+  useEffect(() => {
+    const cached = getCached<ProfilePeopleCache>(`profile:${slug}`);
+    setPeople(cached?.people ?? getMembers());
+    setChannels(cached?.channels ?? []);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (people.length) setCached(`profile:${slug}`, { people, channels });
+  }, [slug, people, channels]);
 
   const person = people.find((candidate) => candidate.id === userId);
   const isMe = userId === me?.id;
@@ -103,13 +127,19 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
     }
   };
 
-  const huddle = async () => {
+  const huddle = () => {
+    if (!person || busy) return;
+    setConfirmingHuddle(true);
+  };
+
+  const startHuddle = async (choice: { mic: boolean; camera: boolean }) => {
     if (!person || busy) return;
 
+    setConfirmingHuddle(false);
     setBusy(true);
     try {
       const channelId = await openDm(person);
-      navigation.navigate('Huddle', { slug, channelId, title: personName(person) });
+      navigation.navigate('Huddle', { slug, channelId, title: personName(person), ...choice, invitee: person });
     } catch (e) {
       confirmAlert('Error', (e as Error).message || 'Could not start the huddle');
     } finally {
@@ -140,6 +170,7 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
   const stateText = person.in_dnd ? 'Notifications paused' : away ? 'Away' : 'Active';
 
   return (
+    <>
     <ScrollView contentContainerStyle={styles.padded} style={styles.screen}>
       <View style={styles.head}>
         <View>
@@ -270,6 +301,12 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
         </>
       )}
     </ScrollView>
+    <StartHuddleConfirm
+      onCancel={() => setConfirmingHuddle(false)}
+      onStart={startHuddle}
+      target={confirmingHuddle ? { name: personName(person), isDm: true, dmUser: person } : null}
+    />
+    </>
   );
 }
 

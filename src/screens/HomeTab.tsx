@@ -15,10 +15,12 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Clipboard from '@react-native-clipboard/clipboard';
 import { CARD_EVENTS } from '../activity/cardTypes';
 import { AttendanceState, STATE_ICON, STATE_LABEL } from '../activity/attendance';
 import { presenceOf, usePresenceLive } from '../activity/presence';
-import { api, Channel, getSession, groupDmName, Message, personName, User, Workspace, saveLastWorkspace } from '../api';
+import { api, Channel, getSession, groupDmName, Message, personName, SERVER_URL, User, Workspace, saveLastWorkspace } from '../api';
+import { getCached, setCached } from '../dataCache';
 import { confirmAlert } from '../confirm';
 import { activateParkedAccount, getParkedAccounts, parkCurrentAccount, ParkedAccount, removeParkedAccount } from '../accounts';
 import { startSessionTasks, stopSessionTasks } from '../bootstrap';
@@ -246,7 +248,7 @@ export default function HomeTab({ slug }: { slug: string }) {
   const { colors } = useTheme();
   const me = getSession()?.user;
 
-  const [data, setData] = useState<Bootstrap | null>(null);
+  const [data, setData] = useState<Bootstrap | null>(() => getCached<Bootstrap>(`home:${slug}`) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [sections, setSections] = useState<SectionState>({});
@@ -263,8 +265,25 @@ export default function HomeTab({ slug }: { slug: string }) {
   const [todoTitle, setTodoTitle] = useState('');
   const [savingTodo, setSavingTodo] = useState(false);
   const stops = useRef(new Map<number, () => void>());
+  // Long-pressed a conversation in the sidebar: which one, and its display name for Copy name / Copy link.
+  const [actionsFor, setActionsFor] = useState<{ channel: Channel; name: string } | null>(null);
+  const [sectionPickerFor, setSectionPickerFor] = useState<Channel | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const dynamicStyles = useMemo(() => createDynamicStyles(colors), [colors]);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (load() below still runs and brings it current either way).
+  useEffect(() => {
+    setData(getCached<Bootstrap>(`home:${slug}`) ?? null);
+  }, [slug]);
+
+  // Keeps the cache current for next time, whatever changed it just now (the initial load, a realtime
+  // sidebar change, presence...) -- no need to touch each of those separately.
+  useEffect(() => {
+    if (data) setCached(`home:${slug}`, data);
+  }, [slug, data]);
 
   // "Catch up" shows how many mentions and replies are still unread.
   const refreshActivity = useCallback(() => {
@@ -507,6 +526,69 @@ export default function HomeTab({ slug }: { slug: string }) {
     });
   };
 
+  const say = (message: string) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = setTimeout(() => setToast(null), 2600);
+  };
+
+  const patchChannel = (channelId: number, patch: Partial<Channel>) =>
+    setData((current) =>
+      current && { ...current, channels: current.channels.map((c) => (c.id === channelId ? { ...c, ...patch } : c)) },
+    );
+
+  const base = (channelId: number) => `/w/${slug}/c/${channelId}`;
+
+  const markConversationUnread = (channel: Channel) => {
+    setActionsFor(null);
+    patchChannel(channel.id, { unread: Math.max(channel.unread, 1) });
+    api(base(channel.id) + '/unread', 'POST').catch(() => {});
+  };
+
+  const toggleMuteConversation = (channel: Channel) => {
+    setActionsFor(null);
+    const nextMuted = !channel.muted;
+    patchChannel(channel.id, { muted: nextMuted });
+    api(base(channel.id) + '/notify', 'POST', { level: nextMuted ? 'nothing' : 'mentions' }).catch(() => {});
+  };
+
+  const toggleStarConversation = (channel: Channel) => {
+    setActionsFor(null);
+    const nextStarred = !channel.starred;
+    patchChannel(channel.id, { starred: nextStarred });
+    api(base(channel.id) + '/star', 'POST').catch(() => {});
+  };
+
+  const moveConversationToSection = (channel: Channel, sectionId: number | null) => {
+    setSectionPickerFor(null);
+    patchChannel(channel.id, { section_id: sectionId });
+    api(base(channel.id) + '/section', 'POST', { section_id: sectionId }).catch(() => {});
+  };
+
+  const copyConversationName = (name: string) => {
+    setActionsFor(null);
+    Clipboard.setString(name);
+    say('Copied name.');
+  };
+
+  const copyConversationLink = (channel: Channel) => {
+    setActionsFor(null);
+    Clipboard.setString(`${SERVER_URL}/w/${slug}/c/${channel.id}`);
+    say('Copied link.');
+  };
+
+  const leaveChannel = (channel: Channel, name: string) => {
+    setActionsFor(null);
+    confirmAlert('Leave channel', `You will stop getting messages from ${name}.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Leave',
+        style: 'destructive',
+        onPress: () => api(base(channel.id) + '/leave', 'POST').then(load).catch(() => {}),
+      },
+    ]);
+  };
+
   // Most recently active first, so a new message moves its conversation to the top (like every other chat app).
   // A channel with no messages yet sorts by when it was joined/created instead; one with neither sorts last.
   const recency = (channel: Pick<Channel, 'last_message_at' | 'joined_at'> | undefined) => {
@@ -526,7 +608,9 @@ export default function HomeTab({ slug }: { slug: string }) {
     (a, b) => recency(data?.channels.find((c) => c.dm_user_id === b.id)) - recency(data?.channels.find((c) => c.dm_user_id === a.id)),
   );
   const selfUser = data?.members.find((m) => m.id === me?.id);
-  const people = selfUser ? [selfUser, ...otherPeople] : otherPeople;
+  // Self-DM (notes to self) always sits at the very bottom of the Direct messages list, like the web app --
+  // not sorted by recency with everyone else, so sending yourself a note doesn't move it up the list.
+  const people = otherPeople;
   // Guests cannot create channels (or add people); the server refuses, so the buttons are hidden.
   const isGuest = selfUser?.role === 'guest';
 
@@ -535,6 +619,7 @@ export default function HomeTab({ slug }: { slug: string }) {
       key={channel.id}
       style={dynamicStyles.channelRow}
       onPress={() => openChannel(channel, `#${channel.name}`)}
+      onLongPress={() => setActionsFor({ channel, name: `#${channel.name}` })}
     >
       <Text style={dynamicStyles.channelIcon}>
         {channel.type === 'private' ? '🔒' : '#'}
@@ -564,6 +649,7 @@ export default function HomeTab({ slug }: { slug: string }) {
         key={person.id}
         style={dynamicStyles.channelRow}
         onPress={() => openPerson(person)}
+        onLongPress={dm && !isSelf ? () => setActionsFor({ channel: dm, name: personName(person) }) : undefined}
       >
         <Avatar user={person} size={24} />
         <View style={dynamicStyles.channelNameRow}>
@@ -605,7 +691,11 @@ export default function HomeTab({ slug }: { slug: string }) {
         return renderPerson(item.person);
       case 'groupDm':
         return (
-          <Pressable style={dynamicStyles.channelRow} onPress={() => openChannel(item.group, item.title)}>
+          <Pressable
+            style={dynamicStyles.channelRow}
+            onPress={() => openChannel(item.group, item.title)}
+            onLongPress={() => setActionsFor({ channel: item.group, name: item.title })}
+          >
             <Ionicons name="people" size={20} color={colors.textSecondary} />
             <Text style={[dynamicStyles.channelName, !!item.group.unread && dynamicStyles.unreadText]} numberOfLines={1}>
               {item.title}
@@ -694,7 +784,8 @@ export default function HomeTab({ slug }: { slug: string }) {
       ? ([
           ...people.map((person): HomeRow => ({ key: `person-${person.id}`, kind: 'person', person })),
           ...groupDms.map((group): HomeRow => ({ key: `gdm-${group.id}`, kind: 'groupDm', group, title: groupDmName(group, data?.members ?? []) })),
-          ...(people.length === 0 ? [{ key: 'add-message', kind: 'addMessage' } as HomeRow] : []),
+          ...(selfUser ? [{ key: `person-${selfUser.id}`, kind: 'person', person: selfUser } as HomeRow] : []),
+          ...(people.length === 0 && !selfUser ? [{ key: 'add-message', kind: 'addMessage' } as HomeRow] : []),
         ])
       : [],
   };
@@ -906,6 +997,104 @@ export default function HomeTab({ slug }: { slug: string }) {
           </View>
         </Pressable>
       </Modal>
+
+      {/* Long-pressed a conversation in the sidebar */}
+      <Modal visible={!!actionsFor} transparent animationType="fade" onRequestClose={() => setActionsFor(null)}>
+        <Pressable style={fabMenuStyles.backdrop} onPress={() => setActionsFor(null)}>
+          <View style={[fabMenuStyles.menu, { backgroundColor: colors.cardBg }]}>
+            <Text style={[fabMenuStyles.menuTitle, { color: colors.text, marginBottom: 6 }]} numberOfLines={1}>
+              {actionsFor?.name}
+            </Text>
+
+            <Pressable style={fabMenuStyles.menuItem} onPress={() => actionsFor && markConversationUnread(actionsFor.channel)}>
+              <Ionicons name="mail-unread-outline" size={22} color={colors.text} />
+              <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]}>Mark as unread</Text>
+            </Pressable>
+
+            <Pressable style={fabMenuStyles.menuItem} onPress={() => actionsFor && toggleMuteConversation(actionsFor.channel)}>
+              <Ionicons name={actionsFor?.channel.muted ? 'notifications-outline' : 'notifications-off-outline'} size={22} color={colors.text} />
+              <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]}>
+                {actionsFor?.channel.muted ? 'Unmute conversation' : 'Mute conversation'}
+              </Text>
+            </Pressable>
+
+            <Pressable style={fabMenuStyles.menuItem} onPress={() => actionsFor && toggleStarConversation(actionsFor.channel)}>
+              <Ionicons name={actionsFor?.channel.starred ? 'star' : 'star-outline'} size={22} color={colors.text} />
+              <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]}>
+                {actionsFor?.channel.starred ? 'Unstar conversation' : 'Star conversation'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={fabMenuStyles.menuItem}
+              onPress={() => {
+                if (!actionsFor) return;
+                setSectionPickerFor(actionsFor.channel);
+                setActionsFor(null);
+              }}
+            >
+              <Ionicons name="folder-outline" size={22} color={colors.text} />
+              <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]}>Move to section</Text>
+            </Pressable>
+
+            <Pressable style={fabMenuStyles.menuItem} onPress={() => actionsFor && copyConversationName(actionsFor.name)}>
+              <Ionicons name="copy-outline" size={22} color={colors.text} />
+              <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]}>Copy name</Text>
+            </Pressable>
+
+            <Pressable style={fabMenuStyles.menuItem} onPress={() => actionsFor && copyConversationLink(actionsFor.channel)}>
+              <Ionicons name="link-outline" size={22} color={colors.text} />
+              <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]}>Copy link</Text>
+            </Pressable>
+
+            {actionsFor?.channel.type !== 'dm' && (
+              <Pressable
+                style={fabMenuStyles.menuItem}
+                onPress={() => actionsFor && leaveChannel(actionsFor.channel, actionsFor.name)}
+              >
+                <Ionicons name="exit-outline" size={22} color={colors.danger} />
+                <Text style={[fabMenuStyles.menuTitle, { color: colors.danger }]}>Leave channel</Text>
+              </Pressable>
+            )}
+          </View>
+        </Pressable>
+      </Modal>
+
+      {/* Which section to move it to */}
+      <Modal visible={!!sectionPickerFor} transparent animationType="fade" onRequestClose={() => setSectionPickerFor(null)}>
+        <Pressable style={fabMenuStyles.backdrop} onPress={() => setSectionPickerFor(null)}>
+          <View style={[fabMenuStyles.menu, { backgroundColor: colors.cardBg }]}>
+            <Text style={[fabMenuStyles.menuTitle, { color: colors.text, marginBottom: 6 }]}>Move to section</Text>
+
+            <Pressable
+              style={fabMenuStyles.menuItem}
+              onPress={() => sectionPickerFor && moveConversationToSection(sectionPickerFor, null)}
+            >
+              <Ionicons name="home-outline" size={22} color={colors.text} />
+              <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]}>Direct messages</Text>
+            </Pressable>
+
+            {(data?.extras.sections ?? []).map((section) => (
+              <Pressable
+                key={section.id}
+                style={fabMenuStyles.menuItem}
+                onPress={() => sectionPickerFor && moveConversationToSection(sectionPickerFor, section.id)}
+              >
+                <Ionicons name="folder-outline" size={22} color={colors.text} />
+                <Text style={[fabMenuStyles.menuTitle, { color: colors.text }]} numberOfLines={1}>
+                  {section.name}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </Pressable>
+      </Modal>
+
+      {!!toast && (
+        <View pointerEvents="none" style={[dynamicStyles.toast, { bottom: 24 + insets.bottom }]}>
+          <Text style={dynamicStyles.toastText}>{toast}</Text>
+        </View>
+      )}
 
       {/* Profile Menu */}
       <ProfileMenu
@@ -1323,6 +1512,18 @@ const createDynamicStyles = (colors: ThemeColors) =>
     container: {
       flex: 1,
       backgroundColor: colors.dark,
+    },
+    toast: { alignItems: 'center', left: 16, position: 'absolute', right: 16 },
+    toastText: {
+      alignSelf: 'center',
+      backgroundColor: colors.text,
+      borderRadius: 20,
+      color: colors.dark,
+      fontSize: 14,
+      overflow: 'hidden',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      textAlign: 'center',
     },
     header: {
       flexDirection: 'row',

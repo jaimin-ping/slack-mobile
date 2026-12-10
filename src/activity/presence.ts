@@ -10,7 +10,8 @@ import { STATE_ICON, STATE_LABEL, workspaceId } from './attendance';
 export function presenceOf(user: Pick<User, 'attendance'>): { icon: string; label: string } | null {
   const now = user.attendance;
 
-  if (!now) return null;
+  // No attendance record at all today means they haven't checked in -- same as an explicit "off" state.
+  if (!now) return { icon: STATE_ICON.off, label: STATE_LABEL.off };
   if (now.flag) return now.flag;
 
   return { icon: STATE_ICON[now.state], label: STATE_LABEL[now.state] };

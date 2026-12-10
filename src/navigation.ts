@@ -52,8 +52,20 @@ export type RootStack = {
   AddChannelPeople: { slug: string; channelId: number; title: string };
   ChannelFiles: { slug: string; channelId: number; title: string };
   Pins: { slug: string; channelId: number; title: string };
-  /** `mic` and `camera` are the choices made on the incoming-huddle sheet (microphone on and camera off when left out). */
-  Huddle: { slug: string; channelId: number; title: string; mic?: boolean; camera?: boolean };
+  /**
+   * `mic` and `camera` are the choices made on the incoming-huddle sheet (microphone on and camera off when left out).
+   * `invitee` is the other person in a 1:1 huddle, shown as an "Invited" placeholder tile while they haven't joined yet.
+   */
+  Huddle: {
+    slug: string;
+    channelId: number;
+    title: string;
+    mic?: boolean;
+    camera?: boolean;
+    /** Pre-selected on the incoming-call screen before accepting; false joins on the earpiece instead. */
+    speaker?: boolean;
+    invitee?: { id: number; name: string; avatar_url?: string | null; status_emoji?: string | null };
+  };
   Canvas: { slug: string; channelId: number; title: string };
   /** A channel-scoped secure note (passwords, access info), the same shape and editing flow as Canvas. */
   Credentials: { slug: string; channelId: number; title: string };

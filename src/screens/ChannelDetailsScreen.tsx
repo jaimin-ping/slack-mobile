@@ -13,6 +13,7 @@ import { Avatar, RichText, useKeyboardHeight, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 import { localTimeFor } from '../timezone';
 import { Extras, getExtras } from '../workspaceData';
+import { getCached, setCached } from '../dataCache';
 
 interface Bookmark {
   id: number;
@@ -58,6 +59,22 @@ interface Details {
 type NotifyLevel = 'all' | 'mentions' | 'nothing';
 type Tab = 'about' | 'members' | 'settings';
 
+// What ChannelDetailsScreen's own load() fills, cached together under one key (it is loaded together, so it is cached together).
+interface ChannelDetailsCache {
+  details: Details | null;
+  people: User[];
+  channel: Channel | null;
+  pins: Message[];
+}
+
+// What ChannelSettingsScreen's own load() fills, cached together under one key for the same reason.
+interface ChannelSettingsCache {
+  details: Details | null;
+  channel: Channel | null;
+  people: User[];
+  sections: Extras['sections'];
+}
+
 const NOTIFY_LEVELS: [NotifyLevel, string][] = [
   ['all', 'All messages'],
   ['mentions', 'Mentions'],
@@ -74,10 +91,10 @@ export default function ChannelDetailsScreen({ navigation, route }: NativeStackS
   const me = getSession()?.user;
 
   const [tab, setTab] = useState<Tab>(route.params.tab ?? 'about');
-  const [details, setDetails] = useState<Details | null>(null);
-  const [people, setPeople] = useState<User[]>([]);
-  const [channel, setChannel] = useState<Channel | null>(null);
-  const [pins, setPins] = useState<Message[]>([]);
+  const [details, setDetails] = useState<Details | null>(() => getCached<ChannelDetailsCache>(`channelDetails:${channelId}`)?.details ?? null);
+  const [people, setPeople] = useState<User[]>(() => getCached<ChannelDetailsCache>(`channelDetails:${channelId}`)?.people ?? []);
+  const [channel, setChannel] = useState<Channel | null>(() => getCached<ChannelDetailsCache>(`channelDetails:${channelId}`)?.channel ?? null);
+  const [pins, setPins] = useState<Message[]>(() => getCached<ChannelDetailsCache>(`channelDetails:${channelId}`)?.pins ?? []);
   const [note, setNote] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<null | 'topic' | 'description' | 'bookmark' | 'bookmarkFolder' | 'section' | 'name'>(null);
@@ -119,6 +136,21 @@ export default function ChannelDetailsScreen({ navigation, route }: NativeStackS
     load();
     api<Message[]>(`${base}/pins`).then(setPins).catch(() => {});
   }, [load, base]);
+
+  // Shows whatever was cached for this channel at once, if this screen is reused for a different one
+  // without unmounting (load() above still runs and brings it current either way).
+  useEffect(() => {
+    const cached = getCached<ChannelDetailsCache>(`channelDetails:${channelId}`);
+    setDetails(cached?.details ?? null);
+    setPeople(cached?.people ?? []);
+    setChannel(cached?.channel ?? null);
+    setPins(cached?.pins ?? []);
+  }, [channelId]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (details) setCached(`channelDetails:${channelId}`, { details, people, channel, pins });
+  }, [channelId, details, people, channel, pins]);
 
   // The Settings boxes start from what the channel has now, and follow it after a save.
   const savedName = details?.name ?? '';
@@ -490,14 +522,20 @@ export default function ChannelDetailsScreen({ navigation, route }: NativeStackS
           {!isDm && <Text style={styles.section}>Members in this channel</Text>}
           {members.map((person) => (
             <View key={person.id} style={styles.rowLine}>
-              <Avatar user={person} size={36} />
-              <View style={styles.grow}>
-                <Text style={styles.title}>
-                  {personName(person)}
-                  {person.id === me?.id ? ' (you)' : ''}
-                </Text>
-                {!!person.title && <Text style={styles.label}>{person.title}</Text>}
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => navigation.navigate('UserProfile', { slug, userId: person.id })}
+                style={{ alignItems: 'center', flex: 1, flexDirection: 'row', gap: 10 }}
+              >
+                <Avatar user={person} size={36} />
+                <View style={styles.grow}>
+                  <Text style={styles.title}>
+                    {personName(person)}
+                    {person.id === me?.id ? ' (you)' : ''}
+                  </Text>
+                  {!!person.title && <Text style={styles.label}>{person.title}</Text>}
+                </View>
+              </Pressable>
               {!!person.role && person.role !== 'member' && (
                 <Text style={styles.badge}>{person.role.charAt(0).toUpperCase() + person.role.slice(1)}</Text>
               )}
@@ -995,7 +1033,7 @@ export function ChannelNotificationsScreen({ navigation, route }: NativeStackScr
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug, channelId, title } = route.params;
   const base = `/w/${slug}/c/${channelId}`;
-  const [channel, setChannel] = useState<Channel | null>(null);
+  const [channel, setChannel] = useState<Channel | null>(() => getCached<Channel>(`channelNotifications:${channelId}`) ?? null);
 
   const load = useCallback(() => {
     api<{ channels: Channel[] }>(`/w/${slug}`)
@@ -1004,6 +1042,17 @@ export function ChannelNotificationsScreen({ navigation, route }: NativeStackScr
   }, [slug, channelId]);
 
   useEffect(load, [load]);
+
+  // Shows whatever was cached for this channel at once, if this screen is reused for a different one
+  // without unmounting (load() above still runs and brings it current either way).
+  useEffect(() => {
+    setChannel(getCached<Channel>(`channelNotifications:${channelId}`) ?? null);
+  }, [channelId]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (channel) setCached(`channelNotifications:${channelId}`, channel);
+  }, [channelId, channel]);
 
   const notifyLevel: NotifyLevel = channel?.notify_level ?? 'mentions';
   const mobileOn = !channel?.muted;
@@ -1193,10 +1242,10 @@ export function ChannelSettingsScreen({ navigation, route }: NativeStackScreenPr
   const base = `/w/${slug}/c/${channelId}`;
 
   const keyboardHeight = useKeyboardHeight();
-  const [details, setDetails] = useState<Details | null>(null);
-  const [channel, setChannel] = useState<Channel | null>(null);
-  const [people, setPeople] = useState<User[]>([]);
-  const [sections, setSections] = useState<Extras['sections']>(getExtras().sections);
+  const [details, setDetails] = useState<Details | null>(() => getCached<ChannelSettingsCache>(`channelSettings:${channelId}`)?.details ?? null);
+  const [channel, setChannel] = useState<Channel | null>(() => getCached<ChannelSettingsCache>(`channelSettings:${channelId}`)?.channel ?? null);
+  const [people, setPeople] = useState<User[]>(() => getCached<ChannelSettingsCache>(`channelSettings:${channelId}`)?.people ?? []);
+  const [sections, setSections] = useState<Extras['sections']>(() => getCached<ChannelSettingsCache>(`channelSettings:${channelId}`)?.sections ?? getExtras().sections);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [sectionPrompt, setSectionPrompt] = useState(false);
   const [newSection, setNewSection] = useState('');
@@ -1213,6 +1262,21 @@ export function ChannelSettingsScreen({ navigation, route }: NativeStackScreenPr
   }, [base, slug, channelId]);
 
   useEffect(load, [load]);
+
+  // Shows whatever was cached for this channel at once, if this screen is reused for a different one
+  // without unmounting (load() above still runs and brings it current either way).
+  useEffect(() => {
+    const cached = getCached<ChannelSettingsCache>(`channelSettings:${channelId}`);
+    setDetails(cached?.details ?? null);
+    setChannel(cached?.channel ?? null);
+    setPeople(cached?.people ?? []);
+    setSections(cached?.sections ?? getExtras().sections);
+  }, [channelId]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (details) setCached(`channelSettings:${channelId}`, { details, channel, people, sections });
+  }, [channelId, details, channel, people, sections]);
 
   const channelName = details?.name ?? title.replace(/^#/, '');
   const memberIds = details?.member_ids ?? [];

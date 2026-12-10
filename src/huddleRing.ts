@@ -8,9 +8,16 @@ export interface HuddleRing {
   byId: number;
   /** Asked to join by name, so it rings even when the conversation is muted. */
   invited: boolean;
+  /** Already accepted on the native lock-screen call screen: join at once instead of ringing again in-app. */
+  autoJoin?: boolean;
+  /** Speaker on/off, pre-selected on the native call screen before accepting. */
+  speaker?: boolean;
 }
 
 const subscribers = new Set<(ring: HuddleRing) => void>();
+
+/** A ring that arrived before the in-app sheet had mounted yet (app just opened from the native call screen). */
+let pending: HuddleRing | null = null;
 
 /** The huddle this person is in right now; it never rings for that one. */
 let activeChannelId: number | null = null;
@@ -22,6 +29,10 @@ export const setActiveHuddle = (channelId: number | null) => {
 export const getActiveHuddle = () => activeChannelId;
 
 export function ringHuddle(ring: HuddleRing) {
+  if (subscribers.size === 0) {
+    pending = ring;
+    return;
+  }
   subscribers.forEach((subscriber) => subscriber(ring));
 }
 
@@ -42,6 +53,12 @@ export function onHuddleNote(subscriber: (text: string) => void): () => void {
 
 export function onHuddleRing(subscriber: (ring: HuddleRing) => void): () => void {
   subscribers.add(subscriber);
+
+  if (pending) {
+    const ring = pending;
+    pending = null;
+    subscriber(ring);
+  }
 
   return () => {
     subscribers.delete(subscriber);

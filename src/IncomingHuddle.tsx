@@ -18,10 +18,17 @@ const VIBRATION = [0, 700, 1300];
  * The incoming-call sheet. Huddles are joined, not answered: someone starts one, the rest of the
  * conversation hears it ring, and anyone can tap Join. Mounted once, above the navigator.
  */
-export default function IncomingHuddle({ onJoin }: { onJoin: (ring: HuddleRing, choice: { mic: boolean; camera: boolean }) => void }) {
+export default function IncomingHuddle({
+  onJoin,
+}: {
+  onJoin: (ring: HuddleRing, choice: { mic: boolean; camera: boolean; speaker?: boolean }) => void;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [ring, setRing] = useState<HuddleRing | null>(null);
+  // Mirrors `ring` for the live "huddle.ended" listener below, which needs the current value without
+  // being stale (its effect only runs once, on mount).
+  const ringRef = useRef<HuddleRing | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -59,6 +66,7 @@ export default function IncomingHuddle({ onJoin }: { onJoin: (ring: HuddleRing, 
     timer.current = null;
     Vibration.cancel();
     stopRing();
+    ringRef.current = null;
     setRing(null);
   };
 
@@ -66,9 +74,16 @@ export default function IncomingHuddle({ onJoin }: { onJoin: (ring: HuddleRing, 
     // Never ring for the huddle this person is already in.
     if (getActiveHuddle() === next.channelId) return;
 
+    // Already accepted on the native lock-screen call screen: join at once, instead of asking again.
+    if (next.autoJoin) {
+      onJoin(next, { mic: true, camera: false, speaker: next.speaker });
+      return;
+    }
+
     if (timer.current) clearTimeout(timer.current);
     setMic(true);
     setCamera(false);
+    ringRef.current = next;
     setRing(next);
     Vibration.vibrate(VIBRATION, true);
     startRing(0.8);
@@ -94,10 +109,17 @@ export default function IncomingHuddle({ onJoin }: { onJoin: (ring: HuddleRing, 
       noteTimer.current = setTimeout(() => setNote(null), 4000);
     });
 
+    // The caller hung up (or the huddle otherwise ended) before this sheet was answered: stop ringing
+    // at once instead of waiting out the full 45 seconds (Huddle::announceEnded on the server).
+    const offEnded = listenUser<{ channel_id: number }>('huddle.ended', (event) => {
+      if (ringRef.current?.channelId === event.channel_id) stop();
+    });
+
     return () => {
       offRing();
       offInvite();
       offNote();
+      offEnded();
       if (noteTimer.current) clearTimeout(noteTimer.current);
       stop();
     };

@@ -8,6 +8,7 @@ import { api, Channel, getSession, groupDmName, Message, User } from '../api';
 import { RootStack } from '../navigation';
 import { RichText, time, useKeyboardHeight, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+import { getCached, setCached } from '../dataCache';
 
 const errorText = (e: unknown) => (e as Error).message;
 
@@ -36,8 +37,19 @@ export function BrowseScreen({ navigation, route }: NativeStackScreenProps<RootS
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
-  const [items, setItems] = useState<BrowseItem[]>([]);
+  const [items, setItems] = useState<BrowseItem[]>(() => getCached<BrowseItem[]>(`browse:${slug}`) ?? []);
   const [error, setError] = useState<string | null>(null);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (the fetch below still runs and brings it current either way).
+  useEffect(() => {
+    setItems(getCached<BrowseItem[]>(`browse:${slug}`) ?? []);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (items.length) setCached(`browse:${slug}`, items);
+  }, [slug, items]);
 
   useEffect(() => {
     api<BrowseItem[]>(`/w/${slug}/browse`).then(setItems).catch((e) => setError(errorText(e)));
@@ -113,7 +125,18 @@ export function SavedScreen({ navigation, route }: NativeStackScreenProps<RootSt
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
-  const [items, setItems] = useState<(Message & { channel_label: string })[] | null>(null);
+  const [items, setItems] = useState<(Message & { channel_label: string })[] | null>(() => getCached<(Message & { channel_label: string })[]>(`saved:${slug}`) ?? null);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (the fetch below still runs and brings it current either way).
+  useEffect(() => {
+    setItems(getCached<(Message & { channel_label: string })[]>(`saved:${slug}`) ?? null);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (items && items.length) setCached(`saved:${slug}`, items);
+  }, [slug, items]);
 
   useEffect(() => {
     api<(Message & { channel_label: string })[]>(`/w/${slug}/saved`).then(setItems).catch(() => setItems([]));
@@ -158,7 +181,18 @@ export function DraftsScreen({ navigation, route }: NativeStackScreenProps<RootS
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
-  const [items, setItems] = useState<DraftItem[] | null>(null);
+  const [items, setItems] = useState<DraftItem[] | null>(() => getCached<DraftItem[]>(`drafts:${slug}`) ?? null);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (the fetch below still runs and brings it current either way).
+  useEffect(() => {
+    setItems(getCached<DraftItem[]>(`drafts:${slug}`) ?? null);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (items && items.length) setCached(`drafts:${slug}`, items);
+  }, [slug, items]);
 
   useEffect(() => {
     api<DraftItem[]>(`/w/${slug}/drafts`).then(setItems).catch(() => setItems([]));
@@ -198,6 +232,12 @@ interface ScheduledItem {
   failed: boolean;
 }
 
+// What ScheduledScreen's own load() fills, cached together under one key (it is loaded together, so it is cached together).
+interface ScheduledCache {
+  items: ScheduledItem[];
+  reminders: ReminderItem[];
+}
+
 const nextMondayAtNine = () => {
   const at = new Date();
   at.setDate(at.getDate() + (((8 - at.getDay()) % 7) || 7));
@@ -226,8 +266,8 @@ export function ScheduledScreen({ route }: NativeStackScreenProps<RootStack, 'Sc
   const keyboardHeight = useKeyboardHeight();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
-  const [items, setItems] = useState<ScheduledItem[] | null>(null);
-  const [reminders, setReminders] = useState<ReminderItem[]>([]);
+  const [items, setItems] = useState<ScheduledItem[] | null>(() => getCached<ScheduledCache>(`scheduled:${slug}`)?.items ?? null);
+  const [reminders, setReminders] = useState<ReminderItem[]>(() => getCached<ScheduledCache>(`scheduled:${slug}`)?.reminders ?? []);
   const [editing, setEditing] = useState<ScheduledItem | null>(null);
   const [draft, setDraft] = useState('');
   const [sendAt, setSendAt] = useState<Date | null>(null);
@@ -239,6 +279,19 @@ export function ScheduledScreen({ route }: NativeStackScreenProps<RootStack, 'Sc
   };
 
   useEffect(load, [slug]);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (load() above still runs and brings it current either way).
+  useEffect(() => {
+    const cached = getCached<ScheduledCache>(`scheduled:${slug}`);
+    setItems(cached?.items ?? null);
+    setReminders(cached?.reminders ?? []);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (items && items.length) setCached(`scheduled:${slug}`, { items, reminders });
+  }, [slug, items, reminders]);
 
   const cancelReminder = async (id: number) => {
     await api(`/w/${slug}/reminders/${id}`, 'DELETE');
@@ -368,7 +421,18 @@ export function ThreadsScreen({ navigation, route }: NativeStackScreenProps<Root
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
-  const [items, setItems] = useState<(Message & { channel_label: string })[] | null>(null);
+  const [items, setItems] = useState<(Message & { channel_label: string })[] | null>(() => getCached<(Message & { channel_label: string })[]>(`threads:${slug}`) ?? null);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (the fetch below still runs and brings it current either way).
+  useEffect(() => {
+    setItems(getCached<(Message & { channel_label: string })[]>(`threads:${slug}`) ?? null);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (items && items.length) setCached(`threads:${slug}`, items);
+  }, [slug, items]);
 
   useEffect(() => {
     api<(Message & { channel_label: string })[]>(`/w/${slug}/threads`).then(setItems).catch(() => setItems([]));
@@ -452,12 +516,25 @@ export function FilesScreen({ route }: NativeStackScreenProps<RootStack, 'Files'
   const insets = useSafeAreaInsets();
   const { slug } = route.params;
   const me = getSession()?.user;
-  const [items, setItems] = useState<FileItem[] | null>(null);
+  const [items, setItems] = useState<FileItem[] | null>(() => getCached<FileItem[]>(`files:${slug}:`) ?? null);
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [selectedTypes, setSelectedTypes] = useState<Set<FileKind>>(() => new Set(FILE_TYPE_OPTIONS.map((option) => option.key)));
   const [scope, setScope] = useState<(typeof FILE_SCOPE_OPTIONS)[number]['key']>('all');
   const [showTypes, setShowTypes] = useState(false);
+  const filesCacheKey = `files:${slug}:${search.trim()}`;
+
+  // Shows whatever was cached for this workspace/search at once, if this screen is reused for a
+  // different one without unmounting (the fetch below still runs and brings it current either way).
+  useEffect(() => {
+    setItems(getCached<FileItem[]>(filesCacheKey) ?? null);
+  }, [filesCacheKey]);
+
+  // Keeps the cache current for next time, keyed by the search term actually fetched so a search
+  // never shows another search's results.
+  useEffect(() => {
+    if (items && items.length) setCached(filesCacheKey, items);
+  }, [filesCacheKey, items]);
 
   useEffect(() => {
     // Searching by name is done by the server (the same list the web Files page uses).
@@ -627,9 +704,20 @@ export function CanvasScreen({ route }: NativeStackScreenProps<RootStack, 'Canva
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug, channelId } = route.params;
   const url = `/w/${slug}/c/${channelId}/canvas`;
-  const [canvas, setCanvas] = useState<CanvasData | null>(null);
+  const [canvas, setCanvas] = useState<CanvasData | null>(() => getCached<CanvasData>(`canvas:${channelId}`) ?? null);
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Shows whatever was cached for this channel at once, if this screen is reused for a different one
+  // without unmounting (the fetch below still runs and brings it current either way).
+  useEffect(() => {
+    setCanvas(getCached<CanvasData>(`canvas:${channelId}`) ?? null);
+  }, [channelId]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (canvas) setCached(`canvas:${channelId}`, canvas);
+  }, [channelId, canvas]);
 
   useEffect(() => {
     api<CanvasData>(url).then(setCanvas).catch((e) => setError(errorText(e)));
@@ -727,9 +815,14 @@ interface TodoItem {
 export function TodosScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [items, setItems] = useState<TodoItem[] | null>(null);
+  const [items, setItems] = useState<TodoItem[] | null>(() => getCached<TodoItem[]>('todos') ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (items && items.length) setCached('todos', items);
+  }, [items]);
 
   const load = async () => {
     try {

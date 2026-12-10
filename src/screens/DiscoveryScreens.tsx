@@ -23,6 +23,7 @@ import { isCalendarDate } from '../dates';
 import { Avatar, RichText, time, useKeyboardHeight, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 import { getMembers } from '../workspaceData';
+import { getCached, setCached } from '../dataCache';
 
 // ---------------------------------------------------------------------------
 // Search modifiers: from:@name in:#channel before:2026-11-01 has:file ...
@@ -600,9 +601,20 @@ export function UnreadsScreen({ navigation, route }: NativeStackScreenProps<Root
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { slug } = route.params;
 
-  const [groups, setGroups] = useState<UnreadGroup[] | null>(null);
+  const [groups, setGroups] = useState<UnreadGroup[] | null>(() => getCached<UnreadGroup[]>(`unreads:${slug}`) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Shows whatever was cached for this workspace at once, if this screen is reused for a different one
+  // without unmounting (load() below still runs and brings it current either way).
+  useEffect(() => {
+    setGroups(getCached<UnreadGroup[]>(`unreads:${slug}`) ?? null);
+  }, [slug]);
+
+  // Keeps the cache current for next time.
+  useEffect(() => {
+    if (groups && groups.length) setCached(`unreads:${slug}`, groups);
+  }, [slug, groups]);
 
   const load = useCallback(async () => {
     try {

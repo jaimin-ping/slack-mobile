@@ -15,26 +15,40 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import java.lang.ref.WeakReference
 
 /**
- * The incoming-huddle-call screen: shown at once, over the lock screen, without loading the React Native
- * app, the same way BuzzAlertActivity shows a buzz. Accept opens the app into that huddle; Decline tells
- * the caller (CallRinger/BuzzApi) and closes. The ringtone comes from CallRinger and stops either way.
+ * The incoming-huddle-call screen, without loading the React Native app, the same way BuzzAlertActivity
+ * shows a buzz. On a locked phone this does not show over the lock screen: the screen wakes to the
+ * phone's own unlock prompt (fingerprint/PIN), the same as real Slack, and once unlocked Android brings
+ * this screen to the front on its own -- there is no keyguard-bypass flag to undo. Accept opens the app
+ * into that huddle; Decline tells the caller (CallRinger/BuzzApi) and closes. The ringtone comes from
+ * CallRinger and stops either way.
  */
 class IncomingCallActivity : Activity() {
   private var channelId = -1
   private var slug: String? = null
   private var byId = -1
   private var done = false
+  // Pre-selected before answering; carried into the app so it joins already on that route.
+  private var speakerOn = true
 
   private fun dp(value: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    setShowWhenLocked(true)
     setTurnScreenOn(true)
     super.onCreate(null)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    // True full screen (status bar and nav bar hidden), the same as a real incoming call -- not tied
+    // to showWhenLocked, which is only about bypassing the keyguard, not how the window is drawn.
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+      hide(WindowInsetsCompat.Type.systemBars())
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
     current = WeakReference(this)
     show(intent)
   }
@@ -51,76 +65,150 @@ class IncomingCallActivity : Activity() {
     slug = intent.getStringExtra("huddle_slug")
     byId = intent.getIntExtra("huddle_by_id", -1)
     done = false
+    speakerOn = true
 
     val byName = intent.getStringExtra("huddle_by_name")
     val title = intent.getStringExtra("huddle_title") ?: "🎧 Incoming huddle"
     val name = byName?.trim().takeUnless { it.isNullOrEmpty() }
       ?: title.replace(Regex("^🎧\\s*"), "").replace(Regex("\\s+is calling you$", RegexOption.IGNORE_CASE), "").trim().ifEmpty { "Someone" }
 
-    val root = FrameLayout(this).apply {
-      background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#0f766e"), Color.parseColor("#134e4a")))
-    }
+    val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#2E2E31")) }
 
-    val column = LinearLayout(this).apply {
+    // Top bar: a small decline on the left, a small quick-reply on the right -- same actions as
+    // the big buttons below, just reachable with a thumb at the top like a real incoming call screen.
+    val topBar = LinearLayout(this).apply {
+      orientation = LinearLayout.HORIZONTAL
+      setPadding(dp(20), dp(20), dp(20), 0)
+    }
+    topBar.addView(smallIconButton("✕") { decline() })
+    topBar.addView(android.view.View(this), LinearLayout.LayoutParams(0, 0, 1f))
+    topBar.addView(speakerToggle(), LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) })
+    topBar.addView(smallIconButton("💬") { reply() })
+    root.addView(
+      topBar,
+      FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP),
+    )
+
+    // Center: avatar + name, vertically centered in the space above the actions.
+    val center = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER_HORIZONTAL
-      setPadding(dp(24), dp(64), dp(24), dp(40))
+    }
+    center.addView(personAvatar(dp(112)), LinearLayout.LayoutParams(dp(112), dp(112)))
+    center.addView(
+      label(name, 26f, Color.WHITE, bold = true).apply { setPadding(0, dp(20), 0, 0) },
+      LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+    )
+    root.addView(center, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+
+    // Bottom: a divider, a "Reply" quick-reply pill, the three call actions, and a drag-handle
+    // sliver -- matching the shape of a real phone app's incoming-call screen.
+    val bottom = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER_HORIZONTAL
+      setPadding(dp(24), 0, dp(24), dp(16))
     }
 
-    column.addView(
-      TextView(this).apply {
-        text = name.first().uppercase()
+    bottom.addView(android.view.View(this).apply { setBackgroundColor(Color.argb(40, 255, 255, 255)) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply { bottomMargin = dp(20) })
+
+    bottom.addView(
+      LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 48f)
-        setTextColor(Color.WHITE)
-        setTypeface(typeface, Typeface.BOLD)
-        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(70, 255, 255, 255)); setStroke(dp(4), Color.WHITE) }
+        isClickable = true
+        setOnClickListener { reply() }
+        background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(24).toFloat(); setColor(Color.parseColor("#1d7fe0")) }
+        setPadding(dp(28), dp(14), dp(28), dp(14))
+        addView(label("↩", 18f, Color.WHITE, bold = true))
+        addView(label("  Reply", 17f, Color.WHITE, bold = true))
       },
-      LinearLayout.LayoutParams(dp(128), dp(128)),
+      LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(28) },
     )
-
-    column.addView(label("🎧 INCOMING HUDDLE", 14f, Color.argb(190, 255, 255, 255), bold = true).apply { letterSpacing = 0.2f; setPadding(0, dp(24), 0, 0) })
-    column.addView(label("$name is calling you", 28f, Color.WHITE, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
-
-    val spacer = android.view.View(this)
-    column.addView(spacer, LinearLayout.LayoutParams(0, 0, 1f))
 
     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+    row.addView(callButton("✕", Color.parseColor("#dc2626"), dp(72)) { decline() }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { marginEnd = dp(44) })
+    row.addView(callButton("📞", Color.parseColor("#10b981"), dp(72)) { accept() }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { marginEnd = dp(44) })
+    row.addView(callButton("💬", Color.parseColor("#6b7280"), dp(72)) { reply() }, LinearLayout.LayoutParams(dp(72), dp(72)))
+    bottom.addView(row)
 
-    row.addView(
-      callButton("✕", "Decline", Color.parseColor("#dc2626")) { decline() },
-      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(16), 0, dp(16), 0) },
+    bottom.addView(
+      android.view.View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.RECTANGLE; cornerRadius = dp(3).toFloat(); setColor(Color.argb(140, 255, 255, 255)) } },
+      LinearLayout.LayoutParams(dp(56), dp(4)).apply { topMargin = dp(24) },
     )
-    row.addView(
-      callButton("✓", "Join", Color.parseColor("#10b981")) { accept() },
-      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(16), 0, dp(16), 0) },
-    )
 
-    column.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    root.addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
 
-    root.addView(column, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     setContentView(root)
   }
 
-  private fun callButton(icon: String, caption: String, color: Int, onTap: () -> Unit) =
-    LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
+  /** A generic person silhouette on a light circle -- the same shape phones show for a caller with no photo. */
+  private fun personAvatar(size: Int): FrameLayout {
+    val circle = FrameLayout(this).apply {
+      background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#FBE3D6")) }
+      clipToOutline = true
+      outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+    }
+    val head = android.view.View(this).apply {
+      background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E8794A")) }
+    }
+    circle.addView(head, FrameLayout.LayoutParams((size * 0.34f).toInt(), (size * 0.34f).toInt(), Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = (size * 0.22f).toInt() })
+    val shoulders = android.view.View(this).apply {
+      background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E8794A")) }
+    }
+    circle.addView(shoulders, FrameLayout.LayoutParams((size * 0.78f).toInt(), (size * 0.6f).toInt(), Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply { bottomMargin = -(size * 0.18f).toInt() })
+
+    return circle
+  }
+
+  private fun smallIconButton(icon: String, onTap: () -> Unit) =
+    TextView(this).apply {
+      text = icon
       gravity = Gravity.CENTER
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      setTextColor(Color.WHITE)
+      background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(60, 255, 255, 255)) }
       isClickable = true
       setOnClickListener { onTap() }
-      addView(
-        TextView(this@IncomingCallActivity).apply {
-          text = icon
-          gravity = Gravity.CENTER
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
-          setTextColor(Color.WHITE)
-          background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
-        },
-        LinearLayout.LayoutParams(dp(72), dp(72)),
-      )
-      addView(
-        label(caption, 15f, Color.WHITE, bold = true).apply { setPadding(0, dp(10), 0, 0) },
-      )
+      layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+    }
+
+  /** Toggles `speakerOn` in place -- answering joins already on whichever route is shown when tapped. */
+  private fun speakerToggle(): TextView {
+    lateinit var button: TextView
+
+    fun paint() {
+      button.text = if (speakerOn) "🔊" else "🔈"
+      button.background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(if (speakerOn) Color.parseColor("#1d7fe0") else Color.argb(60, 255, 255, 255))
+      }
+    }
+
+    button = TextView(this).apply {
+      gravity = Gravity.CENTER
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      setTextColor(Color.WHITE)
+      isClickable = true
+      contentDescription = "Speaker"
+      setOnClickListener {
+        speakerOn = !speakerOn
+        paint()
+      }
+    }
+    paint()
+
+    return button
+  }
+
+  private fun callButton(icon: String, color: Int, size: Int, onTap: () -> Unit) =
+    TextView(this).apply {
+      text = icon
+      gravity = Gravity.CENTER
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+      setTextColor(Color.WHITE)
+      background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(color) }
+      isClickable = true
+      setOnClickListener { onTap() }
     }
 
   private fun label(text: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
@@ -141,7 +229,8 @@ class IncomingCallActivity : Activity() {
       Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra("huddle_channel_id", channelId)
-        .putExtra("huddle_slug", slug),
+        .putExtra("huddle_slug", slug)
+        .putExtra("huddle_speaker", speakerOn),
     )
     finish()
   }
@@ -150,11 +239,20 @@ class IncomingCallActivity : Activity() {
     if (done) return
 
     done = true
-    tellCallerDeclined()
+    tellCaller("declined")
     finish()
   }
 
-  private fun tellCallerDeclined() {
+  /** "I'll join in a bit": tells the caller, same as Decline, but without marking it a hard decline. */
+  private fun reply() {
+    if (done) return
+
+    done = true
+    tellCaller("soon")
+    finish()
+  }
+
+  private fun tellCaller(status: String) {
     CallRinger.stop(this, channelId)
 
     val id = channelId
@@ -162,13 +260,12 @@ class IncomingCallActivity : Activity() {
     val to = byId
 
     if (id != -1 && workspace != null && to != -1) {
-      Thread { BuzzApi.declineHuddle(applicationContext, workspace, id, to) }.start()
+      Thread { BuzzApi.declineHuddle(applicationContext, workspace, id, to, status) }.start()
     }
   }
 
-  /** The person left the screen (home, lock, back): it must not stay open over the lock screen. */
+  /** The person left the screen (home, back): stop fighting for the foreground. */
   override fun onStop() {
-    setShowWhenLocked(false)
     setTurnScreenOn(false)
     super.onStop()
   }
@@ -177,7 +274,7 @@ class IncomingCallActivity : Activity() {
     if (!done && isFinishing) {
       // Closed with the back button without answering: that is a decline, same as tapping it.
       done = true
-      tellCallerDeclined()
+      tellCaller("declined")
     }
 
     if (current?.get() === this) current = null

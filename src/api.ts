@@ -68,6 +68,7 @@ export interface Channel {
   unread: number;
   section_id: number | null;
   muted?: boolean;
+  starred?: boolean;
   /** An app's conversation ("ping_team"): read-only, listed under Apps. */
   app?: string | null;
   /** When the last message was sent here, for ordering the sidebar by recent activity. */
@@ -268,7 +269,11 @@ async function send<T>(token: string | null, path: string, method: string, body?
         endedHandler?.(response.status === 403 ? (data?.message ?? 'Your account has been deactivated.') : null);
       }
 
-      throw new ApiError(data?.message ?? 'Something went wrong. Try again.', response.status, Boolean(data?.two_factor_required), data?.errors);
+      // Laravel's own top-level message for a validation failure is a generic "The given data was invalid.";
+      // the actually useful text ("These credentials do not match our records.", ...) lives in `errors`.
+      const fieldMessage = data?.errors ? (Object.values(data.errors as Record<string, string[]>)[0]?.[0] as string | undefined) : undefined;
+
+      throw new ApiError(fieldMessage ?? data?.message ?? 'Something went wrong. Try again.', response.status, Boolean(data?.two_factor_required), data?.errors);
     }
 
     return data as T;

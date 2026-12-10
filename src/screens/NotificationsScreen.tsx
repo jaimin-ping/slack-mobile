@@ -25,6 +25,9 @@ import {
 } from '../notificationSounds';
 import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+import { getCached, setCached } from '../dataCache';
+
+const NOTIFICATIONS_CACHE_KEY = 'myNotifications';
 
 const PAUSES: [number, string][] = [
   [30, '30 minutes'],
@@ -41,10 +44,10 @@ export default function NotificationsScreen() {
 
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [me, setMe] = useState<User | null>(null);
-  const [keywords, setKeywords] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [me, setMe] = useState<User | null>(() => getCached<User>(NOTIFICATIONS_CACHE_KEY) ?? null);
+  const [keywords, setKeywords] = useState(() => getCached<User>(NOTIFICATIONS_CACHE_KEY)?.notification_keywords ?? '');
+  const [from, setFrom] = useState(() => getCached<User>(NOTIFICATIONS_CACHE_KEY)?.dnd_from ?? '');
+  const [to, setTo] = useState(() => getCached<User>(NOTIFICATIONS_CACHE_KEY)?.dnd_to ?? '');
   const [sounds, setSounds] = useState<Record<SoundKind, string>>({ message: 'pingchat', call: 'pingchat', ringback: 'pingchat' });
   const [picking, setPicking] = useState<SoundKind | null>(null);
 
@@ -69,6 +72,11 @@ export default function NotificationsScreen() {
   useEffect(() => {
     loadMe();
   }, [loadMe]);
+
+  // Keeps the cache current for next time (this screen has no params that vary its data, so one key covers it).
+  useEffect(() => {
+    if (me) setCached(NOTIFICATIONS_CACHE_KEY, me);
+  }, [me]);
 
   // The server needs the theme with every preference save, and fields that are left out stay as they are.
   const savePreferences = async (changes: Record<string, unknown>, done: string) => {
