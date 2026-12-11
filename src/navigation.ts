@@ -86,5 +86,6 @@ export type RootStack = {
     timestamp: string;
     sharedIn?: string;
   };
+  VideoPlayer: { fileUrl: string; fileName: string };
   ShareFile: { slug: string; fileId: number; fileName: string };
 };

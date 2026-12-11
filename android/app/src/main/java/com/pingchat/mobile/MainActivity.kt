@@ -53,7 +53,38 @@ open class MainActivity : ReactActivity() {
    * by React Navigation).
    */
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
+    showWhenLockedForHuddleAccept(intent)
     super.onCreate(null)
+  }
+
+  /**
+   * Already running (singleTop): onCreate does not run again, so neither does getLaunchOptions() above --
+   * React Native only reads those initial props once per Activity instance. Recreating runs onCreate again
+   * (with this new intent already set) so the huddle extras reach JS and it auto-joins, same as a cold
+   * start; the JS/React context itself is unaffected; it is only this Activity being re-created.
+   */
+  override fun onNewIntent(intent: android.content.Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+
+    if (intent.hasExtra("huddle_channel_id")) {
+      recreate()
+    } else {
+      showWhenLockedForHuddleAccept(intent)
+    }
+  }
+
+  /**
+   * Opened by accepting a call on the native incoming-call screen, which already confirmed the phone's own
+   * unlock before starting this: without showWhenLocked here too, this activity sits behind the keyguard
+   * (which the confirm-credential check above didn't actually dismiss) and the lock screen reappears
+   * instead of the app.
+   */
+  private fun showWhenLockedForHuddleAccept(intent: android.content.Intent?) {
+    if (intent?.hasExtra("huddle_channel_id") == true) {
+      setShowWhenLocked(true)
+      setTurnScreenOn(true)
+    }
   }
 
   /** With the app in front, the buzz alert (or the huddle ring sheet) inside it rings; the native alarm steps aside. */

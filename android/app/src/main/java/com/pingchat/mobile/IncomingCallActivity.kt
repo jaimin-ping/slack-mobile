@@ -1,6 +1,7 @@
 package com.pingchat.mobile
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -22,11 +23,12 @@ import java.lang.ref.WeakReference
 
 /**
  * The incoming-huddle-call screen, without loading the React Native app, the same way BuzzAlertActivity
- * shows a buzz. On a locked phone this does not show over the lock screen: the screen wakes to the
- * phone's own unlock prompt (fingerprint/PIN), the same as real Slack, and once unlocked Android brings
- * this screen to the front on its own -- there is no keyguard-bypass flag to undo. Accept opens the app
- * into that huddle; Decline tells the caller (CallRinger/BuzzApi) and closes. The ringtone comes from
- * CallRinger and stops either way.
+ * shows a buzz. showWhenLocked makes it show immediately over the lock screen either way, same as a real
+ * phone call -- seeing who's calling and Decline/Reply never require unlocking. Only Accept, which opens
+ * the full app, asks for the phone's own unlock (fingerprint/PIN/pattern/password) first if the phone is
+ * locked, via KeyguardManager.createConfirmDeviceCredentialIntent; the app opens right after it succeeds.
+ * Decline tells the caller (CallRinger/BuzzApi) and closes. The ringtone comes from CallRinger and stops
+ * either way.
  */
 class IncomingCallActivity : Activity() {
   private var channelId = -1
@@ -40,15 +42,9 @@ class IncomingCallActivity : Activity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     setTurnScreenOn(true)
+    setShowWhenLocked(true)
     super.onCreate(null)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    // True full screen (status bar and nav bar hidden), the same as a real incoming call -- not tied
-    // to showWhenLocked, which is only about bypassing the keyguard, not how the window is drawn.
-    WindowCompat.setDecorFitsSystemWindows(window, false)
-    WindowInsetsControllerCompat(window, window.decorView).apply {
-      hide(WindowInsetsCompat.Type.systemBars())
-      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-    }
     current = WeakReference(this)
     show(intent)
   }
@@ -60,7 +56,27 @@ class IncomingCallActivity : Activity() {
     show(intent)
   }
 
+  /** The unlock prompt (started from accept()) came back: proceed into the app, or stay on this screen if cancelled. */
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode != REQUEST_CONFIRM_CREDENTIALS) return
+
+    if (resultCode == RESULT_OK) {
+      openApp()
+    } else {
+      // Cancelled: back to the call screen, still ringing, Accept can be tried again.
+      done = false
+    }
+  }
+
   private fun show(intent: Intent) {
+    // True full screen (status bar and nav bar hidden), the same as a real incoming call.
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+      hide(WindowInsetsCompat.Type.systemBars())
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
     channelId = intent.getIntExtra("huddle_channel_id", -1)
     slug = intent.getStringExtra("huddle_slug")
     byId = intent.getIntExtra("huddle_by_id", -1)
@@ -219,11 +235,28 @@ class IncomingCallActivity : Activity() {
     if (bold) setTypeface(typeface, Typeface.BOLD)
   }
 
-  /** Opens the app into this huddle (the existing in-app Join sheet takes it from here). */
+  /** On a locked phone, ask for its own unlock first (opening the app needs it unlocked anyway); otherwise straight in. */
   private fun accept() {
     if (done) return
 
     done = true
+
+    val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+    val confirm = if (keyguard.isKeyguardLocked && keyguard.isDeviceSecure) {
+      keyguard.createConfirmDeviceCredentialIntent("Incoming huddle call", "Unlock to answer")
+    } else {
+      null
+    }
+
+    if (confirm != null) {
+      startActivityForResult(confirm, REQUEST_CONFIRM_CREDENTIALS)
+    } else {
+      openApp()
+    }
+  }
+
+  /** Opens the app into this huddle (the existing in-app Join sheet takes it from here). */
+  private fun openApp() {
     CallRinger.stop(this, channelId)
     startActivity(
       Intent(this, MainActivity::class.java)
@@ -283,6 +316,7 @@ class IncomingCallActivity : Activity() {
   }
 
   companion object {
+    private const val REQUEST_CONFIRM_CREDENTIALS = 9321
     private var current: WeakReference<IncomingCallActivity>? = null
 
     /** The caller hung up, or it was answered/declined elsewhere: close the screen if it is showing this call. */

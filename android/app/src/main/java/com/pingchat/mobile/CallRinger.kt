@@ -21,7 +21,10 @@ import androidx.core.app.NotificationCompat
  */
 object CallRinger {
   private const val TAG = "CallRinger"
-  const val CHANNEL_ID = "huddle-call-v1"
+  // v3: the sound URI now names the resource ("raw/ring_pingchat") instead of baking in its numeric id, which
+  // a later rebuild can reassign -- a stale numeric id made the channel's sound silently fail to load (same bug
+  // fixed in BuzzRinger). A fresh channel id is required for the corrected URI to actually take effect.
+  const val CHANNEL_ID = "huddle-call-v3"
   const val ACTION_DECLINE = "com.pingchat.mobile.HUDDLE_DECLINE"
   // Matches the 45 second ring the server and the in-app sheet both use.
   private const val RING_MS = 45_000L
@@ -33,10 +36,13 @@ object CallRinger {
 
     if (manager.getNotificationChannel(CHANNEL_ID) != null) return
 
-    val ring = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+    // USAGE_NOTIFICATION_RINGTONE still follows the ringer's own silent/vibrate setting (only Do Not
+    // Disturb is bypassed by setBypassDnd below); USAGE_ALARM is the one usage Android never silences
+    // for a plain silent/vibrate ringer, the same reason an alarm clock still sounds on a silenced phone.
+    val ring = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     val created = NotificationChannel(CHANNEL_ID, "Huddle calls", NotificationManager.IMPORTANCE_HIGH).apply {
       description = "Someone is calling you into a huddle"
-      setSound(Uri.parse("android.resource://${context.packageName}/${R.raw.ring_pingchat}"), ring)
+      setSound(Uri.parse("android.resource://${context.packageName}/raw/ring_pingchat"), ring)
       enableVibration(true)
       lockscreenVisibility = Notification.VISIBILITY_PUBLIC
       setBypassDnd(true)
@@ -61,6 +67,7 @@ object CallRinger {
     }
 
     channel(app)
+    RingVolume.ensureAudible(app)
     Log.d(TAG, "ringing huddle $channelId")
 
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

@@ -64,3 +64,18 @@ export function onHuddleRing(subscriber: (ring: HuddleRing) => void): () => void
     subscribers.delete(subscriber);
   };
 }
+
+/** Lets the call-style notification's own Accept/Decline buttons act on the ring IncomingHuddle is showing. */
+const actionSubscribers = new Set<(action: 'accept' | 'decline' | 'soon') => void>();
+
+export function huddleAction(action: 'accept' | 'decline' | 'soon') {
+  actionSubscribers.forEach((subscriber) => subscriber(action));
+}
+
+export function onHuddleAction(subscriber: (action: 'accept' | 'decline' | 'soon') => void): () => void {
+  actionSubscribers.add(subscriber);
+
+  return () => {
+    actionSubscribers.delete(subscriber);
+  };
+}

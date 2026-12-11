@@ -59,11 +59,15 @@ import NotificationsScreen from './src/screens/NotificationsScreen';
 import NewMessageScreen from './src/screens/NewMessageScreen';
 import CreateChannelScreen from './src/screens/CreateChannelScreen';
 import ImageViewerScreen from './src/screens/ImageViewerScreen';
+import VideoPlayerScreen from './src/screens/VideoPlayerScreen';
 import ShareFileScreen from './src/screens/ShareFileScreen';
 import { loadDisplaySettings } from './src/displaySettings';
 import IncomingHuddle from './src/IncomingHuddle';
+import HuddleMiniBar from './src/HuddleMiniBar';
 import { ConfirmHost } from './src/confirm';
 import { getChannelMeta, resetWorkspaceData } from './src/workspaceData';
+import { resetMessageCache } from './src/messageCache';
+import { resetDataCache } from './src/dataCache';
 import { ThemeProvider, useTheme } from './src/ui';
 import TopLoadingBar from './src/components/TopLoadingBar';
 
@@ -101,9 +105,12 @@ function AppContent() {
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
   const start = async (current: Session | null) => {
-    // A different account's cached members/extras/channel titles must never bleed into this one
-    // (channel IDs are only unique within a workspace, so a stale entry could show the wrong title).
+    // A different account's cached members/extras/channel titles (and now, cached messages) must never
+    // bleed into this one (channel IDs are only unique within a workspace, so a stale entry could show
+    // the wrong title, or worse, another account's messages).
     resetWorkspaceData();
+    resetMessageCache();
+    resetDataCache();
 
     if (current) {
       await startSessionTasks();
@@ -222,13 +229,6 @@ function AppContent() {
     <NavigationContainer ref={navigation} theme={navigationTheme}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
       <TopLoadingBar />
-      <IncomingHuddle
-        onJoin={(ring, choice) => {
-          if (navigation.isReady()) {
-            navigation.navigate('Huddle', { slug: ring.slug, channelId: ring.channelId, title: ring.title, ...choice });
-          }
-        }}
-      />
       <Stack.Navigator
         initialRouteName={initialRoute.name}
         screenOptions={{
@@ -295,11 +295,32 @@ function AppContent() {
           options={{ headerShown: false, presentation: 'fullScreenModal', contentStyle: { paddingBottom: 0 } }}
         />
         <Stack.Screen
+          component={VideoPlayerScreen}
+          name="VideoPlayer"
+          options={{ headerShown: false, presentation: 'fullScreenModal', contentStyle: { paddingBottom: 0 } }}
+        />
+        <Stack.Screen
           component={ShareFileScreen}
           name="ShareFile"
           options={{ headerShown: false }}
         />
       </Stack.Navigator>
+      {/* A huddle ring (and its "declined"/"soon" note) sits over everything, so it sits after the navigator. */}
+      <IncomingHuddle
+        onJoin={(ring, choice) => {
+          console.log('[HuddleDebug] IncomingHuddle onJoin -> navigate Huddle', ring.channelId, 'navReady=', navigation.isReady());
+          if (navigation.isReady()) {
+            navigation.navigate('Huddle', { slug: ring.slug, channelId: ring.channelId, title: ring.title, ...choice });
+          }
+        }}
+      />
+      {/* A connected huddle whose full screen isn't open keeps running; this is how you get back to it
+          (or leave it) from anywhere else in the app, the mobile equivalent of the web app's huddle bar. */}
+      <HuddleMiniBar
+        onReopen={(params) => {
+          if (navigation.isReady()) navigation.navigate('Huddle', params);
+        }}
+      />
       {/* A buzz rings over everything, so it sits after the navigator. */}
       <BuzzBoundary>
         <BuzzHost
@@ -329,6 +350,8 @@ interface LaunchProps {
   huddle_title?: string;
   huddle_by_name?: string;
   huddle_by_id?: number;
+  /** Speaker on/off, pre-selected on the native incoming-call screen before accepting. */
+  huddle_speaker?: boolean;
 }
 
 export default function App(props: LaunchProps) {
@@ -343,6 +366,8 @@ export default function App(props: LaunchProps) {
         by: props.huddle_by_name || '',
         byId: props.huddle_by_id ?? -1,
         invited: false,
+        autoJoin: true,
+        speaker: props.huddle_speaker ?? true,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

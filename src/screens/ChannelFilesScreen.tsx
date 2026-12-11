@@ -141,7 +141,11 @@ export default function ChannelFilesScreen({ navigation, route }: NativeStackScr
         numColumns={3}
         renderItem={({ item }) => (
           <Pressable
-            onPress={() => (item.is_image ? openImage(item) : openAttachment(item).catch((e) => confirmAlert('Error', (e as Error).message)))}
+            onPress={() => {
+              if (item.is_image) openImage(item);
+              else if (item.kind === 'video') navigation.navigate('VideoPlayer', { fileUrl: item.url, fileName: item.name });
+              else openAttachment(item).catch((e) => confirmAlert('Error', (e as Error).message));
+            }}
             style={styles.mediaCell}
           >
             {item.is_image ? (

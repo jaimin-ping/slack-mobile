@@ -15,6 +15,7 @@ export default function HuddleMiniBar({ onReopen }: { onReopen: (params: { slug:
   const insets = useSafeAreaInsets();
   const call = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
 
+  console.log('[HuddleDebug] MiniBar render open=', call.open, 'fullscreen=', call.fullscreen);
   if (!call.open || call.fullscreen) return null;
 
   const subtitle = !call.joined ? 'Joining…' : call.ringing ? 'Ringing the others…' : call.people.length <= 1 ? 'Just you' : `${call.people.length} in huddle`;

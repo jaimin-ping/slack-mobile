@@ -1,4 +1,4 @@
-import notifee, { AndroidImportance, AndroidVisibility, EventType } from '@notifee/react-native';
+import notifee, { AndroidCategory, AndroidImportance, AndroidVisibility, EventType } from '@notifee/react-native';
 import {
   AuthorizationStatus,
   getInitialNotification,
@@ -16,6 +16,7 @@ import { api } from './api';
 import { checkForUpdate } from './appUpdate';
 import { refreshBuzzes } from './buzz';
 import { logBuzz } from './buzzLog';
+import { huddleAction } from './huddleRing';
 import { channelIdFor, ChannelKind, currentSound, legacyChannelIds, loadSoundChoices, optionFor, optionsFor } from './notificationSounds';
 
 /**
@@ -225,11 +226,55 @@ export async function showTestNotification(kind: ChannelKind): Promise<void> {
   });
 }
 
+/** Visual-only (no sound, LOW importance): IncomingHuddle's own ringtone already covers the audio side. */
+const HUDDLE_CALL_CHANNEL = 'huddle-visual';
+const HUDDLE_NOTIFICATION_ID = 'huddle-call';
+
+async function ensureHuddleCallChannel(): Promise<string> {
+  if (Platform.OS !== 'android') return HUDDLE_CALL_CHANNEL;
+
+  await notifee.createChannel({
+    id: HUDDLE_CALL_CHANNEL,
+    name: 'Huddle call (visual)',
+    importance: AndroidImportance.LOW,
+    vibration: false,
+  });
+
+  return HUDDLE_CALL_CHANNEL;
+}
+
+/** Shows alongside the in-app incoming-huddle sheet, so the call is also visible from the notification shade. */
+export async function showCallNotification(ring: { by: string; title: string; invited: boolean }): Promise<void> {
+  const channelId = await ensureHuddleCallChannel();
+
+  await notifee.displayNotification({
+    id: HUDDLE_NOTIFICATION_ID,
+    title: ring.by,
+    body: `${ring.invited ? 'is inviting you to a huddle' : 'started a huddle'} — ${ring.title}`,
+    android: {
+      channelId,
+      category: AndroidCategory.CALL,
+      ongoing: true,
+      autoCancel: false,
+      color: '#2BAC76',
+      pressAction: { id: 'default' },
+      actions: [
+        { title: 'Decline', pressAction: { id: 'decline' } },
+        { title: 'Join huddle', pressAction: { id: 'accept' } },
+      ],
+    },
+  });
+}
+
+export async function hideCallNotification(): Promise<void> {
+  await notifee.cancelNotification(HUDDLE_NOTIFICATION_ID).catch(() => {});
+}
+
 /** Show a banner for pushes that arrive while the app is open (FCM only does this in the background). */
 function showForeground(): () => void {
   try {
     return onMessage(getMessaging(), async (message: RemoteMessage) => {
-      // With the app open, the incoming-huddle sheet already rings; a banner on top of it would ring twice.
+      // With the app open, the incoming-huddle sheet (and its own call-style notification) already covers this.
       if (message.data?.kind === 'huddle') return;
 
       // A buzz (or the sender hanging up): the full-screen alert is shown by the app itself, from the live event and
@@ -286,6 +331,14 @@ export function onNotificationOpened(open: (target: NotificationTarget) => void)
     // Tapped on a banner notifee drew while the app was open.
     cleanups.push(
       notifee.onForegroundEvent(({ type, detail }) => {
+        if (detail.notification?.id === HUDDLE_NOTIFICATION_ID) {
+          if (type === EventType.ACTION_PRESS && detail.pressAction?.id === 'accept') huddleAction('accept');
+          if (type === EventType.ACTION_PRESS && detail.pressAction?.id === 'decline') huddleAction('decline');
+          if (type === EventType.ACTION_PRESS || type === EventType.PRESS) hideCallNotification();
+
+          return;
+        }
+
         if (type === EventType.PRESS) openFrom(detail.notification?.data as RemoteMessage['data']);
       }),
     );

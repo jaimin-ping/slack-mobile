@@ -139,6 +139,7 @@ export function UserProfileScreen({ navigation, route }: NativeStackScreenProps<
     setBusy(true);
     try {
       const channelId = await openDm(person);
+      console.log('[HuddleDebug] PeopleScreens startHuddle -> navigate Huddle', channelId);
       navigation.navigate('Huddle', { slug, channelId, title: personName(person), ...choice, invitee: person });
     } catch (e) {
       confirmAlert('Error', (e as Error).message || 'Could not start the huddle');

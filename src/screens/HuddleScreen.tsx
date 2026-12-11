@@ -47,6 +47,7 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
   const [picked, setPicked] = useState<number[]>([]);
 
   useEffect(() => {
+    console.log('[HuddleDebug] mount effect channelId=', channelId, 'huddleSupported=', huddleSupported);
     if (huddleSupported) engine.open(route.params);
     // Re-runs only if this screen is reused for a different conversation's huddle (the ring queue can do
     // that); re-opening the *same* huddle (e.g. reached again from the mini bar) is a no-op in the engine.
@@ -57,8 +58,13 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
   // pushing the huddle's own thread, or going back all count as "minimizing", not "hanging up".
   useFocusEffect(
     useCallback(() => {
+      console.log('[HuddleDebug] focused channelId=', channelId);
       engine.setFullscreen(true);
-      return () => engine.setFullscreen(false);
+      return () => {
+        console.log('[HuddleDebug] blurred channelId=', channelId);
+        engine.setFullscreen(false);
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []),
   );
 
@@ -450,6 +456,14 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
           style={[styles.control, !call.localStream && styles.controlOff]}
         >
           <Ionicons name={call.localStream ? 'videocam' : 'videocam-off'} size={22} color="#ffffff" />
+        </Pressable>
+        <Pressable
+          accessibilityLabel={call.audioRoute === 'SPEAKER_PHONE' ? 'Turn speaker off' : 'Turn speaker on'}
+          accessibilityRole="button"
+          onPress={() => engine.setSpeakerphone(call.audioRoute !== 'SPEAKER_PHONE')}
+          style={[styles.control, call.audioRoute !== 'SPEAKER_PHONE' && styles.controlOff]}
+        >
+          <Ionicons name={call.audioRoute === 'SPEAKER_PHONE' ? 'volume-high' : 'volume-mute'} size={22} color="#ffffff" />
         </Pressable>
         <Pressable
           accessibilityLabel="Send a reaction"

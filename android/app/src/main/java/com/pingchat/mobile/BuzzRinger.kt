@@ -33,8 +33,11 @@ import androidx.core.app.NotificationCompat
  */
 object BuzzRinger {
   private const val TAG = "BuzzRinger"
-  // v3: the system itself vibrates with the alarm (a phone's background app is not allowed to vibrate on its own).
-  const val CHANNEL_ID = "buzz-alarm-v3"
+  // v4: the sound URI now names the resource ("raw/buzz_alarm") instead of baking in its numeric id, which a
+  // later rebuild can reassign -- a stale numeric id made the channel's sound silently fail to load (the ring
+  // never played even though the vibration pattern, set separately, still did). A fresh channel id is required
+  // for the corrected URI to actually take effect; the numbering itself carries no other meaning.
+  const val CHANNEL_ID = "buzz-alarm-v4"
   /** The quiet channel the server's "stopped buzzing" notice uses. */
   const val INFO_CHANNEL_ID = "buzz-info"
   const val ACTION_STOP = "com.pingchat.mobile.BUZZ_STOP"
@@ -57,7 +60,7 @@ object BuzzRinger {
     val alarm = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     val channel = NotificationChannel(CHANNEL_ID, "Buzz alarm", NotificationManager.IMPORTANCE_HIGH).apply {
       description = "Urgent buzzes: rings like an alarm, even on silent"
-      setSound(Uri.parse("android.resource://${context.packageName}/${R.raw.buzz_alarm}"), alarm)
+      setSound(Uri.parse("android.resource://${context.packageName}/raw/buzz_alarm"), alarm)
       // The system vibrates with the alarm (and repeats it with the sound), which also works while the app is in the background.
       enableVibration(true)
       vibrationPattern = VIBRATION
@@ -85,6 +88,7 @@ object BuzzRinger {
     }
 
     channel(app)
+    RingVolume.ensureAudible(app)
     Log.d(TAG, "ringing buzz $batch")
 
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

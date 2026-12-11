@@ -1,6 +1,8 @@
+import { Platform } from 'react-native';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import Sound from 'react-native-sound';
 import { currentSound, fileOf } from './notificationSounds';
+import { ensureAudibleRingVolume } from './ringVolume';
 
 // Hermes provides btoa at runtime; the DOM typings that declare it are not part of this project.
 declare const btoa: (data: string) => string;
@@ -71,7 +73,10 @@ function loopable(next: Sound): Sound {
 }
 
 async function load(file: string | undefined): Promise<Sound | null> {
-  Sound.setCategory('Playback', true);
+  // Android's Silent/Vibrate ringer mode mutes the ring (notification) and media streams, but never the
+  // alarm stream -- the same trick phone dialers use so a huddle call still rings when the phone is silenced.
+  // iOS has no "Alarm" audio session category; "Playback" already ignores the hardware mute switch there.
+  Sound.setCategory(Platform.OS === 'android' ? 'Alarm' : 'Playback', true);
 
   // A sound the person picked ships inside the app (res/raw); the "default" ring is made in code, as before.
   if (file) {
@@ -133,6 +138,7 @@ export async function startRing(volume = 0.6, kind: 'call' | 'ringback' = 'call'
     // stopRing() may have been called while the file was loading.
     if (!sound || !wanted) return;
 
+    ensureAudibleRingVolume();
     sound.setVolume(volume);
     sound.play();
   } catch (e) {

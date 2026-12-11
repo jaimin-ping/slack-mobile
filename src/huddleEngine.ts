@@ -290,6 +290,16 @@ const chooseAudioRoute = (deviceRoute: string) => {
   InCallManager.chooseAudioRoute(deviceRoute).catch(() => {});
 };
 
+/**
+ * The control bar's speaker button. chooseAudioRoute's Android route names (SPEAKER_PHONE/EARPIECE/...)
+ * are meant for devices with several possible routes (Bluetooth, wired headset) and are flaky for a plain
+ * on/off toggle; setForceSpeakerphoneOn is the same reliable call `start()` already uses for the default.
+ */
+const setSpeakerphone = (on: boolean) => {
+  InCallManager.setForceSpeakerphoneOn(on);
+  set({ audioRoute: on ? 'SPEAKER_PHONE' : 'EARPIECE' });
+};
+
 const setHideSelfView = (hideSelfView: boolean) => set({ hideSelfView });
 
 const react = (emoji: string) => {
@@ -349,7 +359,9 @@ const close = () => {
   leavePresence(room);
   setActiveHuddle(null);
 
-  set({ ...initialState, open: false, fullscreen: state.fullscreen });
+  // HuddleScreen's own "call ended, go back" effect matches this against its route's channelId, so it must
+  // survive the reset -- open() always overwrites it with a fresh value for the next huddle regardless.
+  set({ ...initialState, open: false, fullscreen: state.fullscreen, slug: state.slug, channelId: state.channelId });
 };
 
 /** The call's own `/w/{slug}/c/{channelId}` URL prefix, for REST calls a view makes on its behalf (invite, etc.). */
@@ -419,8 +431,11 @@ const startSpeakingPoll = () => {
 };
 
 export const open = (params: OpenHuddleParams) => {
+  console.log('[HuddleDebug] engine.open called, params=', JSON.stringify(params), 'current open=', state.open, 'current channelId=', state.channelId);
+
   if (state.open && state.channelId === params.channelId) {
     // Reopening the same huddle after it was minimized: nothing to restart.
+    console.log('[HuddleDebug] engine.open: reopening same huddle, setting fullscreen=true');
     set({ title: params.title, invitee: params.invitee ?? state.invitee, fullscreen: true });
     return;
   }
@@ -451,6 +466,7 @@ export const open = (params: OpenHuddleParams) => {
   videoKind = null;
 
   setActiveHuddle(channelId);
+  console.log('[HuddleDebug] engine.open: setting fresh state open=true fullscreen=true channelId=', channelId);
   state = { ...initialState, open: true, fullscreen: true, slug, channelId, title, invitee };
   listeners.forEach((listener) => listener());
 
@@ -500,8 +516,17 @@ export const open = (params: OpenHuddleParams) => {
     // Routes audio to the loudspeaker by default (a huddle is a group conversation, not a private
     // phone call against the ear); the control bar's speaker button can switch it back. The native
     // incoming-call screen can pre-select the earpiece instead (params.speaker === false).
+    const wantsSpeaker = params.speaker !== false;
+
     InCallManager.start({ media: params.camera ? 'video' : 'audio' });
-    InCallManager.setForceSpeakerphoneOn(params.speaker !== false);
+    InCallManager.setForceSpeakerphoneOn(wantsSpeaker);
+    set({ audioRoute: wantsSpeaker ? 'SPEAKER_PHONE' : 'EARPIECE' });
+
+    // start() switches the native audio mode asynchronously; setForceSpeakerphoneOn right after it can
+    // land before that switch finishes and have no effect, so it's reapplied once the mode has settled.
+    setTimeout(() => {
+      if (!left) InCallManager.setForceSpeakerphoneOn(wantsSpeaker);
+    }, 1000);
 
     // Choices made on the incoming-huddle sheet: join muted, or with the camera on.
     if (params.mic === false) {
@@ -817,4 +842,4 @@ export const open = (params: OpenHuddleParams) => {
   start();
 };
 
-export { close, toggleMute, toggleHand, chooseAudioRoute, setHideSelfView, react, startCamera, startScreen, dropPerson, setTrack, stay };
+export { close, toggleMute, toggleHand, chooseAudioRoute, setSpeakerphone, setHideSelfView, react, startCamera, startScreen, dropPerson, setTrack, stay };

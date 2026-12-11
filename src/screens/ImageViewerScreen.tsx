@@ -2,16 +2,19 @@ import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { CameraRoll } from '@react-native-camera-roll/camera-roll';
 import Clipboard from '@react-native-clipboard/clipboard';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import Share from 'react-native-share';
 import {
+  Animated,
   PermissionsAndroid,
   Platform,
   Dimensions,
   Image,
+  ImageStyle,
   Linking,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,10 +26,79 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, fileSource } from '../api';
 import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
-import { useTheme } from '../ui';
+import { AuthImage, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const DOUBLE_TAP_MS = 300;
+const ZOOM_SCALE = 2.5;
+
+/** Double tap zooms in, centered on the tap point; a second double tap zooms back out. While zoomed, dragging pans around. */
+function ZoomableImage({ path, style }: { path: string; style: ImageStyle }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const translateX = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(0)).current;
+  const zoomed = useRef(false);
+  const lastTap = useRef(0);
+  const offset = useRef({ x: 0, y: 0 });
+
+  const animateTo = (toScale: number, toX: number, toY: number) => {
+    offset.current = { x: toX, y: toY };
+    Animated.parallel([
+      Animated.spring(scale, { toValue: toScale, useNativeDriver: true }),
+      Animated.spring(translateX, { toValue: toX, useNativeDriver: true }),
+      Animated.spring(translateY, { toValue: toY, useNativeDriver: true }),
+    ]).start();
+  };
+
+  const toggleZoom = (focalX: number, focalY: number) => {
+    if (zoomed.current) {
+      zoomed.current = false;
+      animateTo(1, 0, 0);
+
+      return;
+    }
+
+    zoomed.current = true;
+    // Moves the tapped point toward the center as the image grows around it.
+    const toX = ((SCREEN_WIDTH / 2 - focalX) * (ZOOM_SCALE - 1)) / ZOOM_SCALE;
+    const toY = ((SCREEN_HEIGHT / 2 - focalY) * (ZOOM_SCALE - 1)) / ZOOM_SCALE;
+    animateTo(ZOOM_SCALE, toX, toY);
+  };
+
+  const responder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderMove: (_event, gesture) => {
+        if (!zoomed.current) return;
+        translateX.setValue(offset.current.x + gesture.dx);
+        translateY.setValue(offset.current.y + gesture.dy);
+      },
+      onPanResponderRelease: (event, gesture) => {
+        if (Math.abs(gesture.dx) < 8 && Math.abs(gesture.dy) < 8) {
+          const now = Date.now();
+
+          if (now - lastTap.current < DOUBLE_TAP_MS) {
+            lastTap.current = 0;
+            toggleZoom(event.nativeEvent.locationX, event.nativeEvent.locationY);
+          } else {
+            lastTap.current = now;
+          }
+        } else if (zoomed.current) {
+          offset.current = { x: offset.current.x + gesture.dx, y: offset.current.y + gesture.dy };
+        }
+      },
+    }),
+  ).current;
+
+  return (
+    <View style={style} {...responder.panHandlers}>
+      <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ translateX }, { translateY }, { scale }] }]}>
+        <AuthImage path={path} resizeMode="contain" style={StyleSheet.absoluteFill as ImageStyle} />
+      </Animated.View>
+    </View>
+  );
+}
 
 export default function ImageViewerScreen({
   navigation,
@@ -203,11 +275,7 @@ export default function ImageViewerScreen({
 
       {/* Image */}
       <View style={styles.imageContainer}>
-        <Image
-          source={{ uri: imageUri }}
-          style={styles.image}
-          resizeMode="contain"
-        />
+        <ZoomableImage path={fileUrl} style={styles.image} />
       </View>
 
       {/* Shared Info */}

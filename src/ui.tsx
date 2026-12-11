@@ -68,12 +68,14 @@ export function Avatar({ user, size = 36 }: { user: User; size?: number }) {
 export function AuthImage({
   path,
   style,
+  resizeMode,
   placeholder,
   onLoad,
   onError,
 }: {
   path: string;
   style?: ImageStyle;
+  resizeMode?: 'cover' | 'contain' | 'stretch' | 'center';
   placeholder?: React.ReactNode;
   onLoad?: () => void;
   onError?: (error: string) => void;
@@ -137,7 +139,7 @@ export function AuthImage({
     return <View style={style as ViewStyle}>{placeholder}</View>;
   }
 
-  return <Image source={{ uri: imageUri }} style={style} />;
+  return <Image source={{ uri: imageUri }} style={style} resizeMode={resizeMode} />;
 }
 
 // Order matters: **bold**, __underline__, _italic_, ~strike~, `code`, <url|label>, then a bare url.

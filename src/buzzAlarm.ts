@@ -1,5 +1,6 @@
 import { Vibration } from 'react-native';
 import Sound from 'react-native-sound';
+import { ensureAudibleRingVolume } from './ringVolume';
 
 /**
  * The buzz alarm while the full-screen alert is up: the web app's own buzz alarm (four short beeps, 988 and 784 Hz,
@@ -43,6 +44,7 @@ export async function startBuzzAlarm(): Promise<void> {
     // stopBuzzAlarm() may have been called while the file was loading.
     if (!sound || !wanted) return;
 
+    ensureAudibleRingVolume();
     sound.setVolume(1);
     sound.play();
   } catch (e) {

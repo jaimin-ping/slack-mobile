@@ -1255,9 +1255,17 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         {documents.map((file) => {
           const openOutside = () => openAttachment(file).catch((e) => setError((e as Error).message || 'Could not open the file.'));
 
-          // Audio plays right in the message; if the phone cannot, the file opens in the app that plays it.
+          // Audio plays right in the message; video opens in a full-screen player; neither can, the file opens in the app that plays it.
           if (file.kind === 'audio') return <AudioMessageCard key={file.id} file={file} onFallback={openOutside} />;
-          if (file.kind === 'video') return <VideoMessageCard key={file.id} file={file} onPress={openOutside} />;
+          if (file.kind === 'video') {
+            return (
+              <VideoMessageCard
+                key={file.id}
+                file={file}
+                onPress={() => navigation.navigate('VideoPlayer', { fileUrl: file.url, fileName: file.name })}
+              />
+            );
+          }
 
           return (
             <Pressable key={file.id} accessibilityHint="Opens the file in another app" onPress={openOutside} style={styles.file}>
@@ -1991,6 +1999,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       <StartHuddleConfirm
         onCancel={() => setConfirmingHuddle(false)}
         onStart={(choice) => {
+          console.log('[HuddleDebug] ChatScreen StartHuddleConfirm onStart -> navigate Huddle', channelId);
           setConfirmingHuddle(false);
           navigation.navigate('Huddle', {
             slug,
