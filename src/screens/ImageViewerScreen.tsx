@@ -171,7 +171,18 @@ export default function ImageViewerScreen({
       }
 
       const uri = await downloadToCache();
-      await CameraRoll.saveAsset(uri, { type: 'photo' });
+      try {
+        await CameraRoll.saveAsset(uri, { type: 'photo' });
+      } catch (e) {
+        // iOS: the library saves the photo, then reads it back, which "add only" access does not allow.
+        // That one failure carries no native reason; a real save error does, and is still reported.
+        const { code, message } = e as Error & { code?: string };
+        const savedButUnreadable =
+          Platform.OS === 'ios' && code === 'E_UNABLE_TO_SAVE' && message === 'Unknown error from a native module';
+
+        if (!savedButUnreadable) throw e;
+      }
+
       confirmAlert('Downloaded', 'Image saved to gallery');
     } catch {
       confirmAlert('Error', 'Could not download the file');

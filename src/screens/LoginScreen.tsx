@@ -1,18 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  KeyboardAvoidingView,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ApiError, googleEnabled, googleExchange, login, loginWithCode, sendLoginCode, Session, ssoExchange, ssoName } from '../api';
 import { openGoogle, openSso, SsoGrant } from '../sso';
 import { useTheme } from '../ui';
 import { ThemeColors } from '../theme';
+
+// Apple only accepts a Google button next to an equivalent such as Sign in with Apple, which the app does not have.
+const GOOGLE_ALLOWED = Platform.OS !== 'ios';
 
 export default function LoginScreen({ onSignedIn, notice }: { onSignedIn: (session: Session) => void; notice?: string | null }) {
   const { colors } = useTheme();
@@ -26,7 +20,7 @@ export default function LoginScreen({ onSignedIn, notice }: { onSignedIn: (sessi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [provider, setProvider] = useState<string | null>(null);
-  const [googleOn, setGoogleOn] = useState(true);
+  const [googleOn, setGoogleOn] = useState(GOOGLE_ALLOWED);
   const [grant, setGrant] = useState<SsoGrant | null>(null);
   const [googleGrant, setGoogleGrant] = useState<SsoGrant | null>(null);
 
@@ -39,9 +33,11 @@ export default function LoginScreen({ onSignedIn, notice }: { onSignedIn: (sessi
       .catch(() => current && setProvider(null));
 
     // The Google button only shows when the server has Google sign-in switched on.
-    googleEnabled()
-      .then((enabled) => current && setGoogleOn(enabled))
-      .catch(() => {});
+    if (GOOGLE_ALLOWED) {
+      googleEnabled()
+        .then((enabled) => current && setGoogleOn(enabled))
+        .catch(() => {});
+    }
 
     return () => {
       current = false;

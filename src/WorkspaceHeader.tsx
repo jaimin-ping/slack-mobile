@@ -1,7 +1,7 @@
 import { useFocusEffect } from '@react-navigation/native';
 import { ReactNode, useCallback } from 'react';
 import { StatusBar, StyleProp, ViewStyle } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
+import Gradient from './Gradient';
 import { setHeaderOffset } from './headerOffset';
 import UpdateBanner from './UpdateBanner';
 import { useTheme } from './ui';
@@ -32,7 +32,7 @@ export default function WorkspaceHeader({
   );
 
   return (
-    <LinearGradient
+    <Gradient
       colors={[colors.headerFrom, colors.headerTo]}
       end={{ x: 1, y: 1 }}
       start={{ x: 0, y: 0 }}
@@ -41,6 +41,6 @@ export default function WorkspaceHeader({
     >
       {children}
       <UpdateBanner />
-    </LinearGradient>
+    </Gradient>
   );
 }

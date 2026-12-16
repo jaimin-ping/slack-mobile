@@ -6,7 +6,7 @@ import {
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, StatusBar, View } from 'react-native';
+import { ActivityIndicator, Platform, StatusBar, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { loadSession, logout, onSessionEnded, Session, getLastWorkspace, clearLastWorkspace } from './src/api';
 import { RootStack } from './src/navigation';
@@ -294,7 +294,15 @@ function AppContent() {
         <Stack.Screen
           component={ImageViewerScreen}
           name="ImageViewer"
-          options={{ headerShown: false, presentation: 'fullScreenModal', contentStyle: { paddingBottom: 0 } }}
+          // iOS cannot show the app's own pop-ups over a native modal, so there it is a normal screen
+          // that slides up. Swipe-back stays off so it does not fight with panning a zoomed photo.
+          options={{
+            headerShown: false,
+            contentStyle: { paddingBottom: 0 },
+            ...(Platform.OS === 'ios'
+              ? { animation: 'slide_from_bottom', gestureEnabled: false }
+              : { presentation: 'fullScreenModal' }),
+          }}
         />
         <Stack.Screen
           component={VideoPlayerScreen}

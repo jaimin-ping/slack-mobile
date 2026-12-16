@@ -129,8 +129,8 @@ export default function ActivityTab({ slug }: { slug: string }) {
               <Avatar user={activity.message.user} size={40} />
               <View style={styles.activityContent}>
                 <View style={styles.activityHeader}>
-                  <Text style={styles.activityUser}>{activity.message.user.name}</Text>
-                  <Text style={styles.activityChannel}>{VERB[activity.type] ?? 'in'} {activity.channel_label}</Text>
+                  <Text style={styles.activityUser} numberOfLines={1}>{activity.message.user.name}</Text>
+                  <Text style={styles.activityChannel} numberOfLines={1}>{VERB[activity.type] ?? 'in'} {activity.channel_label}</Text>
                   <Text style={styles.activityTime}>{formatTime(activity.message.created_at)}</Text>
                 </View>
                 <Text style={styles.activityBody} numberOfLines={2}>
@@ -218,11 +218,15 @@ const createStyles = (colors: ThemeColors) =>
     },
     activityUser: {
       color: colors.text,
+      // Kept whole; only an unusually long name is cut, so the date still fits.
+      maxWidth: '55%',
       fontWeight: '700',
       fontSize: 15,
     },
     activityChannel: {
       color: colors.muted,
+      // Gives way to the date on long rows, so the date is never pushed off screen.
+      flexShrink: 1,
       fontSize: 13,
     },
     activityTime: {

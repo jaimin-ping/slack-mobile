@@ -66,7 +66,8 @@ const publish = (next: UpdateInfo | null) => {
 
 /** Asks the server for the latest build of this platform and updates the banner. Failing quietly is fine. */
 export async function checkForUpdate(): Promise<void> {
-  if (checking) return;
+  // iOS updates come only from the App Store; offering a download from elsewhere gets the app rejected.
+  if (Platform.OS === 'ios' || checking) return;
 
   checking = true;
 

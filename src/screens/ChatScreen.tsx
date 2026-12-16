@@ -3,6 +3,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { errorCodes, isErrorWithCode, pick as pickDocument } from '@react-native-documents/picker';
 import Clipboard from '@react-native-clipboard/clipboard';
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
+import { afterModalClose } from '../afterModalClose';
 import { cancelClip, startClip, stopClip } from '../audioClips';
 import { stopClipPlayback } from '../audioPlayback';
 import { AudioClipChip, AudioMessageCard, RecordingPill, VideoClipTile, VideoMessageCard } from '../ClipViews';
@@ -2276,7 +2277,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             <Pressable
               onPress={() => {
                 setAttaching(false);
-                pickImage();
+                afterModalClose(pickImage);
               }}
               style={styles.action}
             >
@@ -2286,7 +2287,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             <Pressable
               onPress={() => {
                 setAttaching(false);
-                pickFile();
+                afterModalClose(pickFile);
               }}
               style={styles.action}
             >
@@ -2296,7 +2297,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             <Pressable
               onPress={() => {
                 setAttaching(false);
-                recordAudio();
+                afterModalClose(recordAudio);
               }}
               style={styles.action}
             >
@@ -2306,7 +2307,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
             <Pressable
               onPress={() => {
                 setAttaching(false);
-                recordVideo();
+                afterModalClose(recordVideo);
               }}
               style={styles.action}
             >
@@ -2331,7 +2332,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               <Pressable
                 onPress={() => {
                   setAttaching(false);
-                  setPollOpen(true);
+                  afterModalClose(() => setPollOpen(true));
                 }}
                 style={styles.action}
               >
@@ -2343,7 +2344,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               <Pressable
                 onPress={() => {
                   setAttaching(false);
-                  setGifOpen(true);
+                  afterModalClose(() => setGifOpen(true));
                 }}
                 style={styles.action}
               >

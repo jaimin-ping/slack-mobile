@@ -3,7 +3,7 @@ import { useFocusEffect, useIsFocused } from '@react-navigation/native';
 import Ionicons from '../Ionicons';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import LinearGradient from 'react-native-linear-gradient';
+import Gradient from '../Gradient';
 import { api, getSession } from '../api';
 import * as engine from '../huddleEngine';
 import { RootStack } from '../navigation';
@@ -202,7 +202,7 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
         : `${call.people.length} in huddle`;
 
   return (
-    <LinearGradient colors={['#1b2a2e', '#0c1416']} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.screen}>
+    <Gradient colors={['#1b2a2e', '#0c1416']} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.screen}>
       <View style={styles.topBar}>
         <View style={styles.topTexts}>
           <Text numberOfLines={1} style={styles.title}>{call.title || title}</Text>
@@ -557,7 +557,7 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
           </View>
         </View>
       </Modal>
-    </LinearGradient>
+    </Gradient>
   );
 }
 

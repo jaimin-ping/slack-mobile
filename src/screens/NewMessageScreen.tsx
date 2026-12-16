@@ -1,3 +1,4 @@
+import { afterModalClose } from '../afterModalClose';
 import Ionicons from '../Ionicons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -117,7 +118,7 @@ export default function NewMessageScreen({
     confirmAlert('Attach', undefined, [
       {
         text: 'Photo',
-        onPress: async () => {
+        onPress: () => afterModalClose(async () => {
           const result = await launchImageLibrary({ mediaType: 'photo', quality: 0.8, selectionLimit: 1 });
           const asset = result.assets?.[0];
           if (!result.didCancel && asset?.uri) {
@@ -125,11 +126,11 @@ export default function NewMessageScreen({
               [...current, { uri: asset.uri as string, name: asset.fileName ?? 'photo.jpg', type: asset.type ?? 'image/jpeg' }].slice(0, 3),
             );
           }
-        },
+        }),
       },
       {
         text: 'File',
-        onPress: async () => {
+        onPress: () => afterModalClose(async () => {
           try {
             const [asset] = await pickDocument({ mode: 'import', allowMultiSelection: false });
             if (asset) {
@@ -141,7 +142,7 @@ export default function NewMessageScreen({
             if (isErrorWithCode(e) && e.code === errorCodes.OPERATION_CANCELED) return;
             setError((e as Error).message);
           }
-        },
+        }),
       },
       { text: 'Cancel', style: 'cancel' },
     ]);

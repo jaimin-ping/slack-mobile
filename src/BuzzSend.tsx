@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import LinearGradient from 'react-native-linear-gradient';
+import Gradient from './Gradient';
 import { getSession, User } from './api';
 import { useKeyboardLift } from './activity/keyboardLift';
 import { BuzzReason, REASONS, REPLIES, reasonOf, secondsLeft, sendBuzz, stopBuzz, useBuzz, watchOnline } from './buzz';
@@ -255,10 +255,10 @@ export default function BuzzSend({
                       return (
                         <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => setReason(item.key)} style={styles.reasonWrap}>
                           {on ? (
-                            <LinearGradient colors={[item.from, item.to]} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.reason}>
+                            <Gradient colors={[item.from, item.to]} end={{ x: 1, y: 1 }} start={{ x: 0, y: 0 }} style={styles.reason}>
                               <Text style={styles.reasonIcon}>{item.icon}</Text>
                               <Text style={[styles.reasonText, styles.reasonTextOn]}>{item.label}</Text>
-                            </LinearGradient>
+                            </Gradient>
                           ) : (
                             <View style={[styles.reason, styles.reasonOff]}>
                               <Text style={styles.reasonIcon}>{item.icon}</Text>

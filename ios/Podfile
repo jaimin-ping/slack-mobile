@@ -8,14 +8,8 @@ require Pod::Executable.execute_command('node', ['-p',
 platform :ios, min_ios_version_supported
 prepare_react_native_project!
 
-# Needed so @react-native-firebase builds alongside React Native as static frameworks.
-$RNFirebaseAsStaticFramework = true
-
-linkage = ENV['USE_FRAMEWORKS']
-if linkage != nil
-  Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green
-  use_frameworks! :linkage => linkage.to_sym
-end
+# @react-native-firebase 27 resolves Firebase through Swift Package Manager, which needs dynamic frameworks.
+use_frameworks! :linkage => :dynamic
 
 target 'PingChat' do
   config = use_native_modules!
@@ -33,5 +27,19 @@ target 'PingChat' do
       :mac_catalyst_enabled => false,
       # :ccache_enabled => true
     )
+
+    # With dynamic frameworks each pod links its own system libraries, and these podspecs leave one out.
+    missing_frameworks = { 'react-native-image-picker' => %w[CoreServices UniformTypeIdentifiers], 'RNSound' => %w[AVFoundation] }
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |build|
+        if missing_frameworks[target.name]
+          build.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', *missing_frameworks[target.name].map { |name| "-framework #{name}" }].join(' ')
+        end
+        # Xcode 27 refuses targets below iOS 15; some libraries' resource bundles still declare 9.0.
+        if build.build_settings['IPHONEOS_DEPLOYMENT_TARGET'].to_f < min_ios_version_supported.to_f
+          build.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = min_ios_version_supported
+        end
+      end
+    end
   end
 end
