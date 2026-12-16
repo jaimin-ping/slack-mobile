@@ -2,6 +2,7 @@ import { DeviceEventEmitter, Platform, Vibration } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
 import { startRing, stopRing } from './ringtone';
 import { api, ApiError, getSession } from './api';
+import { markHuddleStarted } from './activeHuddles';
 import { setActiveHuddle } from './huddleRing';
 import { joinPresence, leavePresence, listenStream } from './realtime';
 import { getMembers, streamFor } from './workspaceData';
@@ -74,6 +75,8 @@ export interface EngineState {
   ringing: boolean;
   /** Whether anyone besides this phone has ever joined -- changes how long the "alone" timeout is, and its message. */
   everJoined: boolean;
+  /** When this phone's own join finished -- the call-duration timer counts up from here, for caller and receiver alike. */
+  connectedAt: number | null;
   speaking: Record<number, boolean>;
   link: Record<number, string>;
   notesId: number | null;
@@ -124,6 +127,7 @@ const initialState: EngineState = {
   aloneLeft: null,
   ringing: false,
   everJoined: false,
+  connectedAt: null,
   speaking: {},
   link: {},
   notesId: null,
@@ -466,6 +470,7 @@ export const open = (params: OpenHuddleParams) => {
   videoKind = null;
 
   setActiveHuddle(channelId);
+  markHuddleStarted(channelId);
   console.log('[HuddleDebug] engine.open: setting fresh state open=true fullscreen=true channelId=', channelId);
   state = { ...initialState, open: true, fullscreen: true, slug, channelId, title, invitee };
   listeners.forEach((listener) => listener());
@@ -721,7 +726,7 @@ export const open = (params: OpenHuddleParams) => {
     channel.bind('pusher:subscription_succeeded', async (members: Peer) => {
       const everyone: HuddlePerson[] = [];
       members.each((member: Peer) => everyone.push({ id: Number(member.id), name: member.info.name }));
-      set({ people: everyone, joined: true });
+      set({ people: everyone, joined: true, connectedAt: state.connectedAt ?? Date.now() });
 
       // The server starts the huddle and its message, and rings the others, on the first join.
       await record();

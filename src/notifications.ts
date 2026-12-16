@@ -277,6 +277,11 @@ function showForeground(): () => void {
       // With the app open, the incoming-huddle sheet (and its own call-style notification) already covers this.
       if (message.data?.kind === 'huddle') return;
 
+      // Silences the native ring in the background (BuzzReceiver.kt); with the app open there is nothing to show --
+      // IncomingHuddle's own realtime 'huddle.ended' listener already closes the sheet. Falling through here used
+      // to show a blank "Ping Chat" notification, since this push carries no title/body (it's data only).
+      if (message.data?.kind === 'huddle_end') return;
+
       // A buzz (or the sender hanging up): the full-screen alert is shown by the app itself, from the live event and
       // this refresh, so a banner on top of it would be a second alarm.
       if (message.data?.kind === 'buzz' || message.data?.kind === 'buzz_stop') {

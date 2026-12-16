@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './Ionicons';
@@ -14,11 +14,31 @@ export default function HuddleMiniBar({ onReopen }: { onReopen: (params: { slug:
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const call = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (call.connectedAt === null) return;
+
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [call.connectedAt]);
 
   console.log('[HuddleDebug] MiniBar render open=', call.open, 'fullscreen=', call.fullscreen);
   if (!call.open || call.fullscreen) return null;
 
-  const subtitle = !call.joined ? 'Joining…' : call.ringing ? 'Ringing the others…' : call.people.length <= 1 ? 'Just you' : `${call.people.length} in huddle`;
+  const duration = call.connectedAt === null ? null : Math.max(0, Math.floor((now - call.connectedAt) / 1000));
+  const durationText =
+    duration === null
+      ? null
+      : duration >= 3600
+        ? `${Math.floor(duration / 3600)}:${String(Math.floor((duration % 3600) / 60)).padStart(2, '0')}:${String(duration % 60).padStart(2, '0')}`
+        : `${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, '0')}`;
+  const subtitle = !call.joined
+    ? 'Joining…'
+    : call.ringing
+      ? 'Ringing the others…'
+      : `${call.people.length <= 1 ? 'Just you' : `${call.people.length} in huddle`}${durationText ? ` · ${durationText}` : ''}`;
 
   return (
     <Pressable

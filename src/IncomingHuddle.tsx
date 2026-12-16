@@ -5,6 +5,7 @@ import { startRing, stopRing } from './ringtone';
 import { api } from './api';
 import Ionicons from './Ionicons';
 import { getMedia, huddleSupported, Stream, Track, VideoView } from './webrtc';
+import { markHuddleEnded, markHuddleStarted } from './activeHuddles';
 import { getActiveHuddle, HuddleRing, onHuddleAction, onHuddleNote, onHuddleRing, ringHuddle } from './huddleRing';
 import { hideCallNotification, showCallNotification } from './notifications';
 import { listenUser } from './realtime';
@@ -100,6 +101,8 @@ export default function IncomingHuddle({
 
     // "Add people" asks someone by name; that rings even in a muted conversation.
     const offInvite = listenUser<{ channel_id: number; by: { id: number; name: string } }>('huddle.started', (event) => {
+      markHuddleStarted(event.channel_id);
+
       const meta = getChannelMeta(event.channel_id);
 
       if (meta) {
@@ -117,6 +120,8 @@ export default function IncomingHuddle({
     // The caller hung up (or the huddle otherwise ended) before this sheet was answered: stop ringing
     // at once instead of waiting out the full 45 seconds (Huddle::announceEnded on the server).
     const offEnded = listenUser<{ channel_id: number }>('huddle.ended', (event) => {
+      markHuddleEnded(event.channel_id);
+
       if (ringRef.current?.channelId === event.channel_id) stop();
     });
 

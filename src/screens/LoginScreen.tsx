@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Pressable,
   StyleSheet,
@@ -114,7 +115,7 @@ export default function LoginScreen({ onSignedIn, notice }: { onSignedIn: (sessi
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.screen}>
       <View style={styles.card}>
-        <Text style={styles.title}>Ping Chat</Text>
+        <Image accessibilityLabel="Ping" resizeMode="contain" source={require('../assets/logo.png')} style={styles.logo} />
 
         <Text style={styles.label}>Email</Text>
         <TextInput
@@ -208,7 +209,7 @@ const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     screen: { backgroundColor: colors.sidebar, flex: 1, justifyContent: 'center', padding: 20 },
     card: { backgroundColor: colors.dark, borderRadius: 14, padding: 20 },
-    title: { color: colors.text, fontSize: 26, fontWeight: '800', marginBottom: 12 },
+    logo: { alignSelf: 'flex-start', aspectRatio: 360 / 192, height: 48, marginBottom: 16 },
     label: { color: colors.textSecondary, fontSize: 13, marginBottom: 4, marginTop: 10 },
     input: {
       backgroundColor: colors.inputBg,

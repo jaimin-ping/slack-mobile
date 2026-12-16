@@ -119,3 +119,15 @@ export function listenUser<T>(event: string, handler: (data: T) => void): () => 
 
   return me ? listen<T>(`private-App.Models.User.${me}`, event, handler) : () => {};
 }
+
+/**
+ * Tells everyone else currently subscribed to this conversation something (who's typing, ...), without
+ * going through the server at all -- the same "client event" the web app sends via Echo's `.whisper()`.
+ * Silently does nothing if nobody (including us) is subscribed to the channel right now.
+ */
+export function whisperStream(channelId: number, event: string, data: unknown): void {
+  const name = `private-${streamFor(channelId)}`;
+  const channel = client?.channel(name);
+  const sent = channel?.trigger(`client-${event}`, data);
+  console.log('[TypingDebug] whisper', { name, subscribed: channel?.subscribed, sent, event });
+}

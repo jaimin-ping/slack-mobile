@@ -10,9 +10,9 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 
 /**
  * Rings an incoming huddle call from native code, the same way BuzzRinger rings a buzz: it works with the
@@ -81,11 +81,23 @@ object CallRinger {
       .putExtra("huddle_by_name", byName)
     val decline = Intent(app, CallDeclineReceiver::class.java).setAction(ACTION_DECLINE)
       .putExtra("huddle_channel_id", channelId).putExtra("huddle_slug", slug).putExtra("huddle_by_id", byId ?: -1)
+    val caller = Person.Builder().setName(byName ?: title).build()
 
+    // CallStyle (Android 12+; NotificationCompat quietly falls back to a plain notification below that) is how a
+    // real call looks with the screen already on: a rich card with Decline/Answer right in the shade and quick
+    // settings, like image #120, instead of jumping over whatever app is open -- that's for the screen being off
+    // below, where setFullScreenIntent takes over exactly like a real call.
     val notification = NotificationCompat.Builder(app, CHANNEL_ID)
       .setSmallIcon(app.applicationInfo.icon)
       .setContentTitle(title)
       .setContentText(body)
+      .setStyle(
+        NotificationCompat.CallStyle.forIncomingCall(
+          caller,
+          PendingIntent.getBroadcast(app, 11, decline, flags),
+          PendingIntent.getActivity(app, 13, callScreen, flags),
+        ),
+      )
       .setCategory(NotificationCompat.CATEGORY_CALL)
       .setPriority(NotificationCompat.PRIORITY_MAX)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -99,16 +111,6 @@ object CallRinger {
     notification.flags = notification.flags or Notification.FLAG_INSISTENT
 
     app.getSystemService(NotificationManager::class.java).notify("huddle-$channelId", 1, notification)
-
-    // Turn the screen on, in case the phone only shows a banner instead of launching the full-screen screen.
-    try {
-      @Suppress("DEPRECATION")
-      val lock = (app.getSystemService(Context.POWER_SERVICE) as PowerManager)
-        .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "pingchat:huddle-call")
-      lock.acquire(8_000L)
-    } catch (e: Exception) {
-      Log.w(TAG, "wake lock failed", e)
-    }
   }
 
   /** Silences the ring (answered, declined, the caller hung up, or the app came to the front). */

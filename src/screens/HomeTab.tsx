@@ -2,7 +2,7 @@ import WorkspaceHeader from '../WorkspaceHeader';
 import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Modal,
   Pressable,
@@ -25,6 +25,7 @@ import { confirmAlert } from '../confirm';
 import { activateParkedAccount, getParkedAccounts, parkCurrentAccount, ParkedAccount, removeParkedAccount } from '../accounts';
 import { startSessionTasks, stopSessionTasks } from '../bootstrap';
 import { RootStack } from '../navigation';
+import { getSnapshot as getActiveHuddlesSnapshot, subscribe as subscribeActiveHuddles } from '../activeHuddles';
 import { ringHuddle, showHuddleNote } from '../huddleRing';
 import { WorkspaceIconImage } from './AdminScreens';
 import { listenStream, listenUser } from '../realtime';
@@ -248,6 +249,7 @@ export default function HomeTab({ slug }: { slug: string }) {
   const { colors } = useTheme();
   const me = getSession()?.user;
 
+  const activeHuddles = useSyncExternalStore(subscribeActiveHuddles, getActiveHuddlesSnapshot);
   const [data, setData] = useState<Bootstrap | null>(() => getCached<Bootstrap>(`home:${slug}`) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -633,6 +635,12 @@ export default function HomeTab({ slug }: { slug: string }) {
       >
         {channel.name}
       </Text>
+      {activeHuddles.has(channel.id) && (
+        <View style={dynamicStyles.liveHuddleBadge}>
+          <Ionicons color="#ffffff" name="headset" size={13} />
+          <Text style={dynamicStyles.liveHuddleBadgeText}>{activeHuddles.get(channel.id)}</Text>
+        </View>
+      )}
       {channel.unread > 0 && !channel.muted && (
         <View style={dynamicStyles.unreadBadge}>
           <Text style={dynamicStyles.unreadBadgeText}>{channel.unread}</Text>
@@ -644,6 +652,7 @@ export default function HomeTab({ slug }: { slug: string }) {
   const renderPerson = (person: User) => {
     const dm = data?.channels.find((c) => c.dm_user_id === person.id);
     const isSelf = person.id === me?.id;
+    const liveCount = dm ? activeHuddles.get(dm.id) : undefined;
     return (
       <Pressable
         key={person.id}
@@ -667,6 +676,12 @@ export default function HomeTab({ slug }: { slug: string }) {
           {presenceOf(person) && <Text accessibilityLabel={presenceOf(person)?.label}>{presenceOf(person)?.icon}</Text>}
         </View>
         <View style={dynamicStyles.channelRowSpacer} />
+        {liveCount !== undefined && (
+          <View style={dynamicStyles.liveHuddleBadge}>
+            <Ionicons color="#ffffff" name="headset" size={13} />
+            <Text style={dynamicStyles.liveHuddleBadgeText}>{liveCount}</Text>
+          </View>
+        )}
         {!!dm?.unread && (
           <View style={dynamicStyles.unreadBadge}>
             <Text style={dynamicStyles.unreadBadgeText}>{dm.unread}</Text>
@@ -700,6 +715,12 @@ export default function HomeTab({ slug }: { slug: string }) {
             <Text style={[dynamicStyles.channelName, !!item.group.unread && dynamicStyles.unreadText]} numberOfLines={1}>
               {item.title}
             </Text>
+            {activeHuddles.has(item.group.id) && (
+              <View style={dynamicStyles.liveHuddleBadge}>
+                <Ionicons color="#ffffff" name="headset" size={13} />
+                <Text style={dynamicStyles.liveHuddleBadgeText}>{activeHuddles.get(item.group.id)}</Text>
+              </View>
+            )}
             {!!item.group.unread && (
               <View style={dynamicStyles.unreadBadge}>
                 <Text style={dynamicStyles.unreadBadgeText}>{item.group.unread}</Text>
@@ -1639,6 +1660,21 @@ const createDynamicStyles = (colors: ThemeColors) =>
       paddingVertical: 2,
     },
     unreadBadgeText: {
+      color: '#fff',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    liveHuddleBadge: {
+      alignItems: 'center',
+      backgroundColor: colors.online,
+      borderRadius: 10,
+      flexDirection: 'row',
+      gap: 3,
+      marginRight: 6,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+    },
+    liveHuddleBadgeText: {
       color: '#fff',
       fontSize: 12,
       fontWeight: '700',

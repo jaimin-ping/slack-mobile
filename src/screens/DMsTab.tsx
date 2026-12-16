@@ -2,11 +2,12 @@ import WorkspaceHeader from '../WorkspaceHeader';
 import Ionicons from '../Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api, Channel, getSession, groupDmName, personName, User } from '../api';
 import { RootStack } from '../navigation';
+import { getSnapshot as getActiveHuddlesSnapshot, subscribe as subscribeActiveHuddles } from '../activeHuddles';
 import { presenceOf, usePresenceLive } from '../activity/presence';
 import { listenUser } from '../realtime';
 import { getCached, setCached } from '../dataCache';
@@ -25,6 +26,7 @@ export default function DMsTab({ slug }: { slug: string }) {
   const { colors } = useTheme();
   const me = getSession()?.user;
 
+  const activeHuddles = useSyncExternalStore(subscribeActiveHuddles, getActiveHuddlesSnapshot);
   const [data, setData] = useState<DMData | null>(() => getCached<DMData>(`dms:${slug}`) ?? null);
   const [refreshing, setRefreshing] = useState(false);
   const [term, setTerm] = useState('');
@@ -180,6 +182,12 @@ export default function DMsTab({ slug }: { slug: string }) {
               <View style={styles.dmInfo}>
                 <Text style={[styles.dmName, !!group.unread && styles.unread]} numberOfLines={1}>{title}</Text>
               </View>
+              {activeHuddles.has(group.id) && (
+                <View style={styles.liveHuddleBadge}>
+                  <Ionicons color="#ffffff" name="headset" size={13} />
+                  <Text style={styles.liveHuddleBadgeText}>{activeHuddles.get(group.id)}</Text>
+                </View>
+              )}
               {!!group.unread && (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>{group.unread}</Text>
@@ -193,6 +201,7 @@ export default function DMsTab({ slug }: { slug: string }) {
         {people.map((person) => {
           const dm = data?.channels.find((c) => c.dm_user_id === person.id);
           const isSelf = person.id === me?.id;
+          const liveCount = dm ? activeHuddles.get(dm.id) : undefined;
           return (
             <Pressable
               key={person.id}
@@ -214,6 +223,12 @@ export default function DMsTab({ slug }: { slug: string }) {
                   </Text>
                 )}
               </View>
+              {liveCount !== undefined && (
+                <View style={styles.liveHuddleBadge}>
+                  <Ionicons color="#ffffff" name="headset" size={13} />
+                  <Text style={styles.liveHuddleBadgeText}>{liveCount}</Text>
+                </View>
+              )}
               {!!dm?.unread && (
                 <View style={styles.badge}>
                   <Text style={styles.badgeText}>{dm.unread}</Text>
@@ -322,6 +337,21 @@ const createStyles = (colors: ThemeColors) =>
       paddingVertical: 3,
     },
     badgeText: {
+      color: '#fff',
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    liveHuddleBadge: {
+      alignItems: 'center',
+      backgroundColor: colors.online,
+      borderRadius: 10,
+      flexDirection: 'row',
+      gap: 3,
+      marginRight: 6,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+    },
+    liveHuddleBadgeText: {
       color: '#fff',
       fontSize: 12,
       fontWeight: '700',

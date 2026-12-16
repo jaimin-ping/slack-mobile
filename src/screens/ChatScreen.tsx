@@ -9,7 +9,7 @@ import { AudioClipChip, AudioMessageCard, RecordingPill, VideoClipTile, VideoMes
 import Ionicons, { IoniconsIconName } from '../Ionicons';
 import { useDisplay, withTone } from '../displaySettings';
 import { openAttachment } from '../files';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   FlatList,
   Image,
@@ -29,6 +29,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { setActiveChat } from '../activeChat';
+import { getSnapshot as getActiveHuddlesSnapshot, subscribe as subscribeActiveHuddles } from '../activeHuddles';
 import BuzzNote from '../BuzzNote';
 import { CheckinAlertCard, LeaveCard, LeaveChangeCard, LogChangeCard, NoticeCard, TaskRequestCard } from '../activity/PingTeamCards';
 import { CARD_EVENTS } from '../activity/cardTypes';
@@ -37,7 +38,7 @@ import BuzzSend from '../BuzzSend';
 import { api, Attachment, fileSource, getSession, Message, personName, User } from '../api';
 import { confirmAlert } from '../confirm';
 import { RootStack } from '../navigation';
-import { listenStream } from '../realtime';
+import { listenStream, whisperStream } from '../realtime';
 import EmojiPicker from '../EmojiPicker';
 import { AuthImage, Avatar, RichText, time, useKeyboardHeight, useTheme } from '../ui';
 import { ThemeColors } from '../theme';
@@ -56,6 +57,10 @@ const personNameById = (id: number) => {
 
 const EMOJIS = ['👍', '❤️', '😂', '🎉', '😮', '😢', '👀', '✅', '🙏', '🔥'];
 const DRAFT_DELAY_MS = 800;
+// How often we tell everyone else we're typing, and how long one of their "typing" whispers stays
+// shown before it's assumed stale (e.g. they closed the app without a last whisper saying they stopped).
+const TYPING_THROTTLE_MS = 2500;
+const TYPING_TIMEOUT_MS = 3500;
 
 const tomorrowMorning = () => {
   const at = new Date();
@@ -306,10 +311,20 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const base = `/w/${slug}/c/${channelId}/messages`;
 
   const listRef = useRef<FlatList<Row>>(null);
-  const [messages, setMessages] = useState<Message[]>(() => getCachedMessages(channelId, parentId)?.messages ?? []);
-  const [hasMore, setHasMore] = useState(() => getCachedMessages(channelId, parentId)?.hasMore ?? false);
+  const [messages, setMessages] = useState<Message[]>(() => getCachedMessages(slug, channelId, parentId)?.messages ?? []);
+  const [hasMore, setHasMore] = useState(() => getCachedMessages(slug, channelId, parentId)?.hasMore ?? false);
   const [firstUnreadId, setFirstUnreadId] = useState<number | null>(null);
   const [confirmingHuddle, setConfirmingHuddle] = useState(false);
+  const activeHuddles = useSyncExternalStore(subscribeActiveHuddles, getActiveHuddlesSnapshot);
+  // A loaded message is more precise (it has who's actually in it right now); fall back to the global
+  // tracker (fed by huddle.started/huddle.ended) for someone who hasn't loaded this chat's messages yet.
+  const liveHuddleCount = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].huddle?.active) return messages[i].huddle!.active_ids.length;
+    }
+
+    return activeHuddles.get(channelId) ?? null;
+  }, [messages, activeHuddles, channelId]);
   const [channelInfo, setChannelInfo] = useState<ChannelInfo | null>(
     channelType ? { type: channelType, dmUser } : null
   );
@@ -370,6 +385,9 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const [customWhen, setCustomWhen] = useState(false);
   const [pickDay, setPickDay] = useState(0);
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [typers, setTypers] = useState<{ id: number; name: string }[]>([]);
+  const typingTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const lastTypingSent = useRef(0);
   const savedDraft = useRef('');
   const submitting = useRef(false);
 
@@ -597,13 +615,25 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
                   <Ionicons name="flash" size={22} color="#F5B800" />
                 </Pressable>
               )}
-              <Pressable
-                accessibilityLabel="Huddle"
-                accessibilityRole="button"
-                onPress={() => setConfirmingHuddle(true)}
-              >
-                <Ionicons name="headset-outline" size={22} color={colors.text} />
-              </Pressable>
+              {liveHuddleCount !== null ? (
+                <Pressable
+                  accessibilityLabel={`Huddle happening, ${liveHuddleCount} in it. Tap to join`}
+                  accessibilityRole="button"
+                  onPress={() => navigation.navigate('Huddle', { slug, channelId, title })}
+                  style={styles.liveHuddleBadge}
+                >
+                  <Ionicons name="headset" size={16} color="#ffffff" />
+                  <Text style={styles.liveHuddleBadgeText}>{liveHuddleCount}</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityLabel="Huddle"
+                  accessibilityRole="button"
+                  onPress={() => setConfirmingHuddle(true)}
+                >
+                  <Ionicons name="headset-outline" size={22} color={colors.text} />
+                </Pressable>
+              )}
               <Pressable
                 accessibilityLabel="Details"
                 accessibilityRole="button"
@@ -615,7 +645,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
           ),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [navigation, title, parentId, slug, channelId, styles, colors, pinnedCount, canBuzz, channelMemberCount]);
+  }, [navigation, title, parentId, slug, channelId, styles, colors, pinnedCount, canBuzz, channelMemberCount, liveHuddleCount]);
 
   const load = useCallback(async () => {
     try {
@@ -668,10 +698,10 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   // Shows whatever was cached for this conversation at once, if this screen is reused for a different
   // one without unmounting (load() below still runs and brings it current either way).
   useEffect(() => {
-    const cached = getCachedMessages(channelId, parentId);
+    const cached = getCachedMessages(slug, channelId, parentId);
     setMessages(cached?.messages ?? []);
     setHasMore(cached?.hasMore ?? false);
-  }, [channelId, parentId]);
+  }, [slug, channelId, parentId]);
 
   useEffect(() => {
     load();
@@ -680,8 +710,8 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   // Keeps the cache current for next time, whatever changed the list just now (the initial load, a
   // realtime message, pagination, an edit, a reaction...) -- no need to touch each of those separately.
   useEffect(() => {
-    setCachedMessages(channelId, parentId, messages, hasMore);
-  }, [channelId, parentId, messages, hasMore]);
+    setCachedMessages(slug, channelId, parentId, messages, hasMore);
+  }, [slug, channelId, parentId, messages, hasMore]);
 
   // Scroll to first unread message after messages load
   useEffect(() => {
@@ -728,6 +758,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   );
 
   useEffect(() => {
+    const timers = typingTimers.current;
     const stops = [
       listenStream<Message>(channelId, 'message.sent', (message) => {
         if (belongsHere(message)) {
@@ -763,9 +794,27 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
       listenStream<{ id: number; reactions: Message['reactions'] }>(channelId, 'reaction.updated', ({ id, reactions }) =>
         setMessages((current) => current.map((m) => (m.id === id ? { ...m, reactions } : m))),
       ),
+      listenStream<{ id: number; name: string }>(channelId, 'client-typing', (user) => {
+        console.log('[TypingDebug] received client-typing', user, 'me=', me?.id);
+        if (user.id === me?.id) return;
+
+        clearTimeout(typingTimers.current.get(user.id));
+        typingTimers.current.set(
+          user.id,
+          setTimeout(() => {
+            typingTimers.current.delete(user.id);
+            setTypers((current) => current.filter((t) => t.id !== user.id));
+          }, TYPING_TIMEOUT_MS),
+        );
+        setTypers((current) => (current.some((t) => t.id === user.id) ? current : [...current, user]));
+      }),
     ];
 
-    return () => stops.forEach((stop) => stop());
+    return () => {
+      stops.forEach((stop) => stop());
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
   }, [add, belongsHere, channelId, me?.id, parentId, slug]);
 
   // An app's conversation (Ping Team) shows today first; earlier days are added one day at a time ("Show earlier", or scrolling up).
@@ -1892,6 +1941,12 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
         </Pressable>
       )}
 
+      {typers.length > 0 && (
+        <Text style={styles.typingNote}>
+          {typers.map((t) => t.name).join(', ')} {typers.length === 1 ? 'is' : 'are'} typing…
+        </Text>
+      )}
+
       {/* Chat keeps the composer as one slim pill until you tap it, then opens it
           into a text area with its tool row underneath. */}
       {/* Ping Team (and any other app) is read-only: there is nobody to answer. */}
@@ -1923,7 +1978,13 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
               // A tap on a tool blurs the field first, so the collapse waits for it.
               blurTimer.current = setTimeout(() => setFocused(false), 150);
             }}
-            onChangeText={setBody}
+            onChangeText={(text) => {
+              setBody(text);
+              if (!parentId && me && Date.now() - lastTypingSent.current > TYPING_THROTTLE_MS) {
+                lastTypingSent.current = Date.now();
+                whisperStream(channelId, 'typing', { id: me.id, name: personName(me) });
+              }
+            }}
             onFocus={() => {
               if (blurTimer.current) clearTimeout(blurTimer.current);
               setFocused(true);
@@ -2835,6 +2896,16 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
     headerLinks: { alignItems: 'center', flexDirection: 'row', gap: 16 },
     headerTitleButton: { alignItems: 'center', flexDirection: 'row', gap: 4, maxWidth: 220 },
     headerTitleText: { color: colors.text, fontSize: 17, fontWeight: '700' },
+    liveHuddleBadge: {
+      alignItems: 'center',
+      backgroundColor: colors.online,
+      borderRadius: 14,
+      flexDirection: 'row',
+      gap: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    liveHuddleBadgeText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
 
     // The channel-name menu (Chat's "Add / Star / Search" + sections list), opened by tapping the header title.
     grow: { flex: 1, minWidth: 0 },
@@ -3021,6 +3092,7 @@ const createStyles = (colors: ThemeColors, avatarSize: number = AVATAR_SIZE, com
     cardFrom: { color: colors.textSecondary, fontWeight: '800' },
     appNote: { alignItems: 'center', borderTopColor: colors.line, borderTopWidth: 1, paddingHorizontal: 16, paddingTop: 14 },
     appNoteText: { color: colors.muted, fontSize: 14, textAlign: 'center' },
+    typingNote: { color: colors.muted, fontSize: 12, paddingHorizontal: 16, paddingTop: 4 },
     eventText: { color: colors.muted, fontSize: 13, textAlign: 'center' },
     huddleCard: { backgroundColor: colors.cardBg, borderColor: colors.line, borderRadius: 8, borderWidth: 1, marginTop: 2, padding: 10 },
     huddleTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },

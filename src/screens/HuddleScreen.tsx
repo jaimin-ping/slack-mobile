@@ -45,6 +45,7 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
   const [isDm, setIsDm] = useState(false);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     console.log('[HuddleDebug] mount effect channelId=', channelId, 'huddleSupported=', huddleSupported);
@@ -75,6 +76,24 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
   useEffect(() => {
     if (!call.open && call.channelId === channelId && isFocused) navigation.goBack();
   }, [call.open, call.channelId, channelId, isFocused, navigation]);
+
+  // The duration clock -- counts up from the moment this phone's own join finished, same for the
+  // person who started the huddle and whoever joins it afterwards.
+  useEffect(() => {
+    if (call.connectedAt === null) return;
+
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [call.connectedAt]);
+
+  const duration = call.connectedAt === null ? null : Math.max(0, Math.floor((now - call.connectedAt) / 1000));
+  const durationText =
+    duration === null
+      ? null
+      : duration >= 3600
+        ? `${Math.floor(duration / 3600)}:${String(Math.floor((duration % 3600) / 60)).padStart(2, '0')}:${String(duration % 60).padStart(2, '0')}`
+        : `${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, '0')}`;
 
   const others = call.people.filter((person) => person.id !== me?.id);
 
@@ -187,7 +206,10 @@ export default function HuddleScreen({ navigation, route }: NativeStackScreenPro
       <View style={styles.topBar}>
         <View style={styles.topTexts}>
           <Text numberOfLines={1} style={styles.title}>{call.title || title}</Text>
-          <Text accessibilityLiveRegion="polite" numberOfLines={1} style={styles.subtitle}>{call.notice ?? topSubtitle}</Text>
+          <Text accessibilityLiveRegion="polite" numberOfLines={1} style={styles.subtitle}>
+            {call.notice ?? topSubtitle}
+            {durationText ? ` · ${durationText}` : ''}
+          </Text>
         </View>
         <Pressable accessibilityLabel="Leave huddle" accessibilityRole="button" onPress={leave} style={styles.leavePill}>
           <Text style={styles.leavePillText}>Leave</Text>

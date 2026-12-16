@@ -66,7 +66,7 @@ import IncomingHuddle from './src/IncomingHuddle';
 import HuddleMiniBar from './src/HuddleMiniBar';
 import { ConfirmHost } from './src/confirm';
 import { getChannelMeta, resetWorkspaceData } from './src/workspaceData';
-import { resetMessageCache } from './src/messageCache';
+import { hydrateMessageCache, resetMessageCache } from './src/messageCache';
 import { resetDataCache } from './src/dataCache';
 import { ThemeProvider, useTheme } from './src/ui';
 import TopLoadingBar from './src/components/TopLoadingBar';
@@ -105,14 +105,15 @@ function AppContent() {
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
 
   const start = async (current: Session | null) => {
-    // A different account's cached members/extras/channel titles (and now, cached messages) must never
-    // bleed into this one (channel IDs are only unique within a workspace, so a stale entry could show
-    // the wrong title, or worse, another account's messages).
+    // A different account's cached members/extras/channel titles must never bleed into this one.
     resetWorkspaceData();
-    resetMessageCache();
     resetDataCache();
 
     if (current) {
+      // Same account as whatever was last persisted (most often: this very phone, restarted) reuses its
+      // message cache instead of wiping it, so a chat already opened before shows up at once again instead
+      // of loading from zero -- a different account's data is never loaded, only cleared, by the same call.
+      await hydrateMessageCache(current.user.id);
       await startSessionTasks();
 
       // Check for last workspace and set initial route
@@ -123,6 +124,7 @@ function AppContent() {
         setInitialRoute({ name: 'Workspaces' });
       }
     } else {
+      resetMessageCache();
       setInitialRoute({ name: 'Workspaces' });
     }
     setSession(current);

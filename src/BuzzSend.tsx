@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import LinearGradient from 'react-native-linear-gradient';
 import { getSession, User } from './api';
+import { useKeyboardLift } from './activity/keyboardLift';
 import { BuzzReason, REASONS, REPLIES, reasonOf, secondsLeft, sendBuzz, stopBuzz, useBuzz, watchOnline } from './buzz';
 import { ThemeColors } from './theme';
 import { Avatar, useTheme } from './ui';
@@ -47,6 +49,9 @@ export default function BuzzSend({
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
+  const lift = useKeyboardLift();
   const me = getSession()?.user;
   const { sent } = useBuzz();
 
@@ -141,11 +146,14 @@ export default function BuzzSend({
     setStopping(false);
   };
 
+  // The sheet never grows taller than the room above the keyboard, so its buttons stay on screen.
+  const fit = { maxHeight: Math.min(window.height * 0.92, window.height - lift - insets.top - 24) };
+
   return (
     <Modal animationType="slide" onRequestClose={onClose} transparent visible={visible}>
       <View style={styles.backdrop}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetWrap}>
-          <View style={styles.sheet}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ paddingBottom: lift }}>
+          <View style={[styles.sheet, fit]}>
             <View style={styles.head}>
               <Text accessibilityRole="header" style={styles.heading}>
                 ⚡ {batch ? 'Buzz sent' : 'Buzz'}
@@ -317,7 +325,6 @@ export default function BuzzSend({
 const createStyles = (colors: ThemeColors) =>
   StyleSheet.create({
     backdrop: { backgroundColor: 'rgba(0,0,0,0.6)', flex: 1, justifyContent: 'flex-end' },
-    sheetWrap: { maxHeight: '92%' },
     sheet: { backgroundColor: colors.cardBg, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20 },
     head: { alignItems: 'center', flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
     heading: { color: colors.text, fontSize: 22, fontWeight: '800' },
