@@ -47,7 +47,7 @@ import { matchCommands } from '../slashCommands';
 import { searchShortcodes } from '../emojiShortcodes';
 import { deviceTimezone, localTimeFor, timezonesDiffer } from '../timezone';
 import { getChannelMeta, getExtras, getMembers, listChannels, mentionNames } from '../workspaceData';
-import { getCachedMessages, setCachedMessages } from '../messageCache';
+import { getCachedMessages, markLoaded, setCachedMessages, wasLoaded } from '../messageCache';
 import StartHuddleConfirm from '../StartHuddleConfirm';
 
 const personNameById = (id: number) => {
@@ -509,7 +509,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   useEffect(() => {
     if (parentId) return;
 
-    api<{ channel_id: number; body: string }[]>(`/w/${slug}/drafts`)
+    api<{ channel_id: number; body: string }[]>(`/w/${slug}/drafts`, 'GET', undefined, true)
       .then((drafts) => {
         const draft = drafts.find((item) => item.channel_id === channelId);
         if (draft) {
@@ -538,7 +538,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const loadScheduled = useCallback(() => {
     if (parentId) return;
 
-    api<{ id: number; channel_id: number; send_at: string; failed: boolean }[]>(`/w/${slug}/scheduled`)
+    api<{ id: number; channel_id: number; send_at: string; failed: boolean }[]>(`/w/${slug}/scheduled`, 'GET', undefined, true)
       .then((items) => setScheduledHere(items.filter((item) => item.channel_id === channelId && !item.failed)))
       .catch(() => {});
   }, [slug, channelId, parentId]);
@@ -649,9 +649,13 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   }, [navigation, title, parentId, slug, channelId, styles, colors, pinnedCount, canBuzz, channelMemberCount, liveHuddleCount]);
 
   const load = useCallback(async () => {
+    // Saved messages are already on screen (or this chat was fetched before and is empty), so bring it up to
+    // date without the loading bar.
+    const quiet = !!getCachedMessages(slug, channelId, parentId) || wasLoaded(slug, channelId, parentId);
+
     try {
       if (parentId) {
-        const data = await api<{ parent: Message; replies: Message[] }>(`${base}/${parentId}/thread`);
+        const data = await api<{ parent: Message; replies: Message[] }>(`${base}/${parentId}/thread`, 'GET', undefined, quiet);
         setMessages([data.parent, ...data.replies]);
       } else {
         const data = await api<{
@@ -660,7 +664,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
           first_unread_id?: number | null;
           channel_type?: 'public' | 'private' | 'dm';
           dm_user?: { id: number; name: string; avatar_url?: string | null; status_emoji?: string | null };
-        }>(base);
+        }>(base, 'GET', undefined, quiet);
         setMessages(data.messages);
         setHasMore(data.hasMore);
 
@@ -689,8 +693,10 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
           }
         }
 
-        api(`/w/${slug}/c/${channelId}/read`, 'POST').catch(() => {});
+        api(`/w/${slug}/c/${channelId}/read`, 'POST', undefined, true).catch(() => {});
       }
+
+      markLoaded(slug, channelId, parentId);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -1049,7 +1055,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
   const loadDetails = useCallback(() => {
     if (parentId) return;
 
-    api<{ member_ids?: number[]; pinned_count?: number }>(`/w/${slug}/c/${channelId}`)
+    api<{ member_ids?: number[]; pinned_count?: number }>(`/w/${slug}/c/${channelId}`, 'GET', undefined, true)
       .then((details) => {
         setMemberIds(details.member_ids ?? null);
         setPinnedCount(details.pinned_count ?? 0);
@@ -1068,7 +1074,7 @@ export default function ChatScreen({ navigation, route }: NativeStackScreenProps
 
   // The GIF button shows only when the server has a Tenor key.
   useEffect(() => {
-    api<{ gifs_enabled?: boolean }>('/config')
+    api<{ gifs_enabled?: boolean }>('/config', 'GET', undefined, true)
       .then((config) => setGifsOn(!!config.gifs_enabled))
       .catch(() => {});
   }, []);

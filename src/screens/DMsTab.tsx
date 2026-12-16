@@ -45,7 +45,7 @@ export default function DMsTab({ slug }: { slug: string }) {
 
   const load = useCallback(async () => {
     try {
-      const result = await api<{ channels: Channel[]; members: User[] }>(`/w/${slug}`);
+      const result = await api<{ channels: Channel[]; members: User[] }>(`/w/${slug}`, 'GET', undefined, !!getCached(`dms:${slug}`));
       setChannelRegistry(slug, result.channels, result.members);
       setData({
         channels: result.channels.filter((c) => c.type === 'dm'),

@@ -23,7 +23,7 @@ export default function MoreTab({ slug }: { slug: string }) {
   // The saved session does not know whether I am away, so ask the workspace list.
   useFocusEffect(
     useCallback(() => {
-      api<{ members: User[] }>(`/w/${slug}`)
+      api<{ members: User[] }>(`/w/${slug}`, 'GET', undefined, true)
         .then((data) => {
           const mine = data.members.find((member) => member.id === me?.id);
           setAway(!!mine?.is_away);

@@ -289,14 +289,14 @@ export default function HomeTab({ slug }: { slug: string }) {
 
   // "Catch up" shows how many mentions and replies are still unread.
   const refreshActivity = useCallback(() => {
-    api<{ read: boolean }[]>(`/w/${slug}/activity`)
+    api<{ read: boolean }[]>(`/w/${slug}/activity`, 'GET', undefined, true)
       .then((items) => setUnreadActivity(Array.isArray(items) ? items.filter((item) => !item.read).length : 0))
       .catch(() => {});
   }, [slug]);
 
   useEffect(() => {
     const look = () => {
-      api<{ state: AttendanceState }>(`/w/${slug}/attendance`)
+      api<{ state: AttendanceState }>(`/w/${slug}/attendance`, 'GET', undefined, true)
         .then((now) => setMyState(now.state))
         .catch(() => {});
     };
@@ -314,7 +314,8 @@ export default function HomeTab({ slug }: { slug: string }) {
 
   const load = useCallback(async () => {
     try {
-      const next = await api<Bootstrap>(`/w/${slug}`);
+      // With the list already on screen, bring it up to date without the loading bar.
+      const next = await api<Bootstrap>(`/w/${slug}`, 'GET', undefined, !!getCached(`home:${slug}`));
       setWorkspaceData(next.members, next.extras);
       setChannelRegistry(slug, next.channels, next.members);
       setData(next);
@@ -356,7 +357,7 @@ export default function HomeTab({ slug }: { slug: string }) {
 
   // Load all workspaces for switcher
   useEffect(() => {
-    api<Workspace[]>('/workspaces')
+    api<Workspace[]>('/workspaces', 'GET', undefined, true)
       .then(setWorkspaces)
       .catch(() => {});
   }, []);

@@ -1,5 +1,6 @@
-import { Vibration } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import Sound from 'react-native-sound';
+import { getSnapshot as getHuddle } from './huddleEngine';
 import { ensureAudibleRingVolume } from './ringVolume';
 
 /**
@@ -43,6 +44,10 @@ export async function startBuzzAlarm(): Promise<void> {
 
     // stopBuzzAlarm() may have been called while the file was loading.
     if (!sound || !wanted) return;
+
+    // iOS has no "Alarm" category; "Playback" is the one that ignores the silent switch. Not during a huddle:
+    // it would take the microphone away from the call.
+    if (Platform.OS === 'ios' && !getHuddle().open) Sound.setCategory('Playback', true);
 
     ensureAudibleRingVolume();
     sound.setVolume(1);

@@ -18,6 +18,17 @@ const cache = new Map<string, CachedThread>();
 const keyFor = (slug: string, channelId: number, parentId?: number | null) =>
   `${slug}/${parentId ? `thread-${parentId}` : `channel-${channelId}`}`;
 
+// Conversations already fetched since the app started. An empty one has no messages to cache, but it is not new either.
+const loaded = new Set<string>();
+
+export function markLoaded(slug: string, channelId: number, parentId?: number | null) {
+  loaded.add(keyFor(slug, channelId, parentId));
+}
+
+export function wasLoaded(slug: string, channelId: number, parentId?: number | null): boolean {
+  return loaded.has(keyFor(slug, channelId, parentId));
+}
+
 export function getCachedMessages(slug: string, channelId: number, parentId?: number | null): CachedThread | undefined {
   return cache.get(keyFor(slug, channelId, parentId));
 }
@@ -75,6 +86,7 @@ async function persistNow(): Promise<void> {
  */
 export async function hydrateMessageCache(userId: number): Promise<void> {
   cache.clear();
+  loaded.clear();
   order = [];
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
@@ -102,6 +114,7 @@ export async function hydrateMessageCache(userId: number): Promise<void> {
  * up under this one. */
 export function resetMessageCache() {
   cache.clear();
+  loaded.clear();
   order = [];
   owner = null;
   if (saveTimer) clearTimeout(saveTimer);

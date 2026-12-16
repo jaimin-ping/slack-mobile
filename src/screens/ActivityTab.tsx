@@ -58,10 +58,10 @@ export default function ActivityTab({ slug }: { slug: string }) {
 
   const load = useCallback(async () => {
     try {
-      const data = await api<ActivityItem[]>(`/w/${slug}/activity`);
+      const data = await api<ActivityItem[]>(`/w/${slug}/activity`, 'GET', undefined, !!getCached(`activity:${slug}`));
       setActivities(Array.isArray(data) ? data : []);
       // Looking at the list counts as reading it, the same as the Catch up screen.
-      api(`/w/${slug}/activity/read`, 'POST').catch(() => {});
+      api(`/w/${slug}/activity/read`, 'POST', undefined, true).catch(() => {});
     } catch {
       // Show empty state
       setActivities([]);

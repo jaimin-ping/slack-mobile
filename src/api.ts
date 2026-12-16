@@ -237,7 +237,7 @@ export function onSessionEnded(handler: ((message: string | null) => void) | nul
   endedHandler = handler;
 }
 
-async function send<T>(token: string | null, path: string, method: string, body?: unknown): Promise<T> {
+async function send<T>(token: string | null, path: string, method: string, body?: unknown, quiet = false): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
 
@@ -246,7 +246,7 @@ async function send<T>(token: string | null, path: string, method: string, body?
 
   let response: Response;
 
-  startLoading();
+  if (!quiet) startLoading();
 
   try {
     try {
@@ -278,14 +278,15 @@ async function send<T>(token: string | null, path: string, method: string, body?
 
     return data as T;
   } finally {
-    stopLoading();
+    if (!quiet) stopLoading();
   }
 }
 
-export function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+/** `quiet` leaves the top loading bar alone: for refreshing something that is already on screen. */
+export function api<T>(path: string, method = 'GET', body?: unknown, quiet = false): Promise<T> {
   if (!session) throw new ApiError('Not signed in.', 401);
 
-  return send<T>(session.token, path, method, body);
+  return send<T>(session.token, path, method, body, quiet);
 }
 
 export async function login(email: string, password: string, code?: string): Promise<Session> {

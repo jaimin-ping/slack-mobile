@@ -35,7 +35,7 @@ export function usePresenceLive(slug: string, onMembers: (members: User[]) => vo
       if (timer) clearTimeout(timer);
 
       timer = setTimeout(() => {
-        api<{ members: User[] }>(`/w/${slug}`)
+        api<{ members: User[] }>(`/w/${slug}`, 'GET', undefined, true)
           .then((result) => alive && handler.current(result.members))
           .catch(() => {});
       }, 1500);
