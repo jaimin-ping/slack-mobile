@@ -1,6 +1,6 @@
 import { DeviceEventEmitter, Platform, Vibration } from 'react-native';
 import InCallManager from 'react-native-incall-manager';
-import { startRing, stopRing } from './ringtone';
+import { startRing, stopRing, holdAudioSession } from './ringtone';
 import { api, ApiError, getSession } from './api';
 import { markHuddleStarted } from './activeHuddles';
 import { setActiveHuddle } from './huddleRing';
@@ -327,6 +327,7 @@ const close = () => {
   left = true;
 
   InCallManager.stop();
+  holdAudioSession(false);
 
   if (heartbeatTimer) clearInterval(heartbeatTimer);
   heartbeatTimer = null;
@@ -471,6 +472,7 @@ export const open = (params: OpenHuddleParams) => {
 
   setActiveHuddle(channelId);
   markHuddleStarted(channelId);
+  holdAudioSession(true);
   console.log('[HuddleDebug] engine.open: setting fresh state open=true fullscreen=true channelId=', channelId);
   state = { ...initialState, open: true, fullscreen: true, slug, channelId, title, invitee };
   listeners.forEach((listener) => listener());

@@ -65,6 +65,21 @@ let loading: Promise<Sound | null> | null = null;
 /** Which ring the loaded sound is: the one this person picked in Notifications, or the built-in "default". */
 let loadedFor = '';
 let wanted = false;
+/** A huddle is using the audio session, so the ring must not change it (iOS would lose the microphone). */
+let inCall = false;
+
+export function holdAudioSession(held: boolean): void {
+  inCall = held;
+}
+
+/**
+ * Android: the alarm stream, which Silent/Vibrate does not mute. iOS: "Playback" ignores the silent switch; it has to
+ * be set without mixWithOthers, which adds a Bluetooth option iOS rejects, leaving the category unchanged.
+ */
+function setRingAudio(): void {
+  if (Platform.OS === 'android') Sound.setCategory('Alarm', true);
+  else if (!inCall) Sound.setCategory('Playback');
+}
 
 function loopable(next: Sound): Sound {
   next.setNumberOfLoops(-1);
@@ -73,11 +88,6 @@ function loopable(next: Sound): Sound {
 }
 
 async function load(file: string | undefined): Promise<Sound | null> {
-  // Android's Silent/Vibrate ringer mode mutes the ring (notification) and media streams, but never the
-  // alarm stream -- the same trick phone dialers use so a huddle call still rings when the phone is silenced.
-  // iOS has no "Alarm" audio session category; "Playback" already ignores the hardware mute switch there.
-  Sound.setCategory(Platform.OS === 'android' ? 'Alarm' : 'Playback', true);
-
   // A sound the person picked ships inside the app (res/raw); the "default" ring is made in code, as before.
   if (file) {
     const bundled = await new Promise<Sound | null>((resolve) => {
@@ -138,6 +148,7 @@ export async function startRing(volume = 0.6, kind: 'call' | 'ringback' = 'call'
     // stopRing() may have been called while the file was loading.
     if (!sound || !wanted) return;
 
+    setRingAudio();
     ensureAudibleRingVolume();
     sound.setVolume(volume);
     sound.play();

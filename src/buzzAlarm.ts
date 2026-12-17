@@ -46,8 +46,9 @@ export async function startBuzzAlarm(): Promise<void> {
     if (!sound || !wanted) return;
 
     // iOS has no "Alarm" category; "Playback" is the one that ignores the silent switch. Not during a huddle:
-    // it would take the microphone away from the call.
-    if (Platform.OS === 'ios' && !getHuddle().open) Sound.setCategory('Playback', true);
+    // it would take the microphone away from the call. No mixWithOthers: with it react-native-sound also asks
+    // for a Bluetooth option that iOS rejects for "Playback", and the category silently stays unchanged.
+    if (Platform.OS === 'ios' && !getHuddle().open) Sound.setCategory('Playback');
 
     ensureAudibleRingVolume();
     sound.setVolume(1);
