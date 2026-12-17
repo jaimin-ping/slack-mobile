@@ -142,4 +142,42 @@ object BuzzApi {
       false
     }
   }
+
+  /** This phone's own server, to fetch an image (the sender's photo) with the same sign-in. Null if never signed in. */
+  fun serverUrl(context: Context): String? = login(context.applicationContext)?.server
+
+  /** The bearer token to read alongside [serverUrl], for a request this class does not already make. */
+  fun authToken(context: Context): String? = login(context.applicationContext)?.token
+
+  /** Marks a channel (or, inside a thread, just that thread) read from the notification's own Mark as Read. */
+  fun markRead(context: Context, slug: String, channelId: Int, thread: Int?): Boolean {
+    val login = login(context.applicationContext) ?: return false
+
+    return try {
+      val path = if (thread != null) "/w/$slug/c/$channelId/messages/$thread/thread/read" else "/w/$slug/c/$channelId/read"
+      val (code, _) = call(login, "POST", path)
+
+      code in 200..299
+    } catch (e: Exception) {
+      Log.w(TAG, "marking the message read failed", e)
+      false
+    }
+  }
+
+  /** Posts a reply from the notification's own Reply action. Call it off the main thread. */
+  fun sendMessage(context: Context, slug: String, channelId: Int, parentId: Int?, body: String): Boolean {
+    val login = login(context.applicationContext) ?: return false
+
+    return try {
+      val json = JSONObject().put("body", body)
+      if (parentId != null) json.put("parent_id", parentId)
+
+      val (code, _) = call(login, "POST", "/w/$slug/c/$channelId/messages", json.toString())
+
+      code in 200..299
+    } catch (e: Exception) {
+      Log.w(TAG, "sending the reply failed", e)
+      false
+    }
+  }
 }

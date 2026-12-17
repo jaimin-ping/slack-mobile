@@ -67,12 +67,35 @@ import HuddleMiniBar from './src/HuddleMiniBar';
 import { ConfirmHost } from './src/confirm';
 import { getChannelMeta, resetWorkspaceData } from './src/workspaceData';
 import { hydrateMessageCache, resetMessageCache } from './src/messageCache';
-import { resetDataCache } from './src/dataCache';
+import { hydrateDataCache, resetDataCache } from './src/dataCache';
 import { ThemeProvider, useTheme } from './src/ui';
 import TopLoadingBar from './src/components/TopLoadingBar';
 
 const Stack = createNativeStackNavigator<RootStack>();
 const navigation = createNavigationContainerRef<RootStack>();
+
+/** Opens whatever a push (or MessageRinger.kt's own native notification) points at: a tapped message
+ * notification, "Reply in thread", or a Ping Team alert carrying only a workspace. */
+async function openNotificationTarget({ slug, channel_id, thread }: { slug: string; channel_id: number; thread: number | null }) {
+  if (!navigation.isReady()) return;
+
+  // A Ping Team push (leave, late coming, task, time fix): open that conversation.
+  if (channel_id === 0) {
+    const pingTeam = await findPingTeam(slug);
+
+    if (pingTeam) navigation.navigate('Chat', { slug, channelId: pingTeam, title: 'Ping Team', channelType: 'dm' });
+    else navigation.navigate('MyActivity', { slug });
+
+    return;
+  }
+
+  navigation.navigate('Chat', {
+    slug,
+    channelId: channel_id,
+    title: getChannelMeta(channel_id)?.title ?? 'Conversation',
+    parentId: thread ?? undefined,
+  });
+}
 
 function AppContent() {
   const { colors: themeColors, isDark } = useTheme();
@@ -107,13 +130,14 @@ function AppContent() {
   const start = async (current: Session | null) => {
     // A different account's cached members/extras/channel titles must never bleed into this one.
     resetWorkspaceData();
-    resetDataCache();
 
     if (current) {
       // Same account as whatever was last persisted (most often: this very phone, restarted) reuses its
-      // message cache instead of wiping it, so a chat already opened before shows up at once again instead
-      // of loading from zero -- a different account's data is never loaded, only cleared, by the same call.
+      // message and screen-data caches instead of wiping them, so a chat or section already opened before
+      // shows up at once again instead of loading from zero -- a different account's data is never loaded,
+      // only cleared, by the same call.
       await hydrateMessageCache(current.user.id);
+      await hydrateDataCache(current.user.id);
       await startSessionTasks();
 
       // Check for last workspace and set initial route
@@ -125,6 +149,7 @@ function AppContent() {
       }
     } else {
       resetMessageCache();
+      resetDataCache();
       setInitialRoute({ name: 'Workspaces' });
     }
     setSession(current);
@@ -137,28 +162,7 @@ function AppContent() {
     loadSoundChoices();
     loadSession().then(start);
 
-    return onNotificationOpened(async ({ slug, channel_id, thread }) => {
-      if (!navigation.isReady()) return;
-
-      // A Ping Team push (leave, late coming, task, time fix): open that conversation.
-      if (channel_id === 0) {
-        const pingTeam = await findPingTeam(slug);
-
-        if (pingTeam) navigation.navigate('Chat', { slug, channelId: pingTeam, title: 'Ping Team', channelType: 'dm' });
-        else navigation.navigate('MyActivity', { slug });
-
-        return;
-      }
-
-      {
-        navigation.navigate('Chat', {
-          slug,
-          channelId: channel_id,
-          title: getChannelMeta(channel_id)?.title ?? 'Conversation',
-          parentId: thread ?? undefined,
-        });
-      }
-    });
+    return onNotificationOpened(openNotificationTarget);
   }, []);
 
   // A token the server no longer accepts (or a deactivated account) sends the person back to sign in.
@@ -362,6 +366,11 @@ interface LaunchProps {
   huddle_by_id?: number;
   /** Speaker on/off, pre-selected on the native incoming-call screen before accepting. */
   huddle_speaker?: boolean;
+  /** Tapped a message notification (or its "Reply in thread"): MessageRinger.kt's own, native notification,
+   * so there is no Firebase push event here -- this is how the app learns where it points. */
+  message_slug?: string;
+  message_channel_id?: number;
+  message_thread?: number;
 }
 
 export default function App(props: LaunchProps) {
@@ -379,6 +388,10 @@ export default function App(props: LaunchProps) {
         autoJoin: true,
         speaker: props.huddle_speaker ?? true,
       });
+    }
+
+    if (props.message_slug && props.message_channel_id) {
+      openNotificationTarget({ slug: props.message_slug, channel_id: props.message_channel_id, thread: props.message_thread ?? null });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

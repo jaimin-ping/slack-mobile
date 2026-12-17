@@ -67,6 +67,7 @@
       </receiver>
       <receiver android:name=".BuzzStopReceiver" android:exported="false" />
       <receiver android:name=".CallDeclineReceiver" android:exported="false" />
+      <receiver android:name=".MessageActionReceiver" android:exported="false" />
       <!-- The buzz screen: the phone's own (not React Native), so it opens at once. It turns the screen on and shows over the lock
            screen, in a task of its own so it never drags the app's screens along. -->
       <activity

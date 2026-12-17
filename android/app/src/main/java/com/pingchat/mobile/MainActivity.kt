@@ -25,6 +25,7 @@ open class MainActivity : ReactActivity() {
           val intent = this@MainActivity.intent
           val batch = intent?.getStringExtra("buzz_batch")
           val channelId = intent?.getIntExtra("huddle_channel_id", -1)?.takeIf { it != -1 }
+          val messageSlug = intent?.getStringExtra("message_slug")
 
           return when {
             batch != null -> android.os.Bundle().apply {
@@ -40,6 +41,14 @@ open class MainActivity : ReactActivity() {
               val byId = intent?.getIntExtra("huddle_by_id", -1)?.takeIf { it != -1 }
               if (byId != null) putInt("huddle_by_id", byId)
               putBoolean("huddle_speaker", intent?.getBooleanExtra("huddle_speaker", true) ?: true)
+            }
+            // Tapped a message notification (or its "Reply in thread"): MessageRinger.kt's own
+            // notification, built natively, so there is no Firebase push event for the app to catch.
+            messageSlug != null -> android.os.Bundle().apply {
+              putString("message_slug", messageSlug)
+              putInt("message_channel_id", intent?.getIntExtra("message_channel_id", -1) ?: -1)
+              val thread = intent?.getIntExtra("message_thread", -1)?.takeIf { it != -1 }
+              if (thread != null) putInt("message_thread", thread)
             }
             else -> null
           }
@@ -67,7 +76,7 @@ open class MainActivity : ReactActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
 
-    if (intent.hasExtra("huddle_channel_id")) {
+    if (intent.hasExtra("huddle_channel_id") || intent.hasExtra("message_slug")) {
       recreate()
     } else {
       showWhenLockedForHuddleAccept(intent)

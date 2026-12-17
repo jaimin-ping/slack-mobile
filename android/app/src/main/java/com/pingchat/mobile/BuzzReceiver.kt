@@ -72,6 +72,44 @@ class BuzzReceiver : BroadcastReceiver() {
         CallRinger.stop(context, channelId)
       }
 
+      // A chat message: data only (see PhonePushSender), the same reason a huddle ring is, so this can
+      // draw its own notification -- the sender's photo, folded with the rest of the thread (or channel,
+      // outside one), with Mark as Read / Reply right in the shade.
+      kind == "message" -> {
+        val channelId = extras.getString("channel_id")?.toIntOrNull() ?: return
+        val tag = extras.getString("tag")
+        val slugValue = slug
+
+        if (tag == null || slugValue == null) return
+
+        val thread = extras.getString("thread")?.toIntOrNull()
+        val messageId = extras.getString("message_id")?.toIntOrNull()
+        val byName = extras.getString("by_name")
+        val avatarPath = extras.getString("avatar")
+        val androidChannel = extras.getString("channel") ?: "messages-default"
+        val pending = goAsync()
+
+        Thread {
+          try {
+            MessageRinger.ring(
+              context,
+              tag,
+              title ?: byName ?: "Ping Chat",
+              body ?: "New message",
+              slugValue,
+              channelId,
+              thread,
+              messageId,
+              byName,
+              avatarPath,
+              androidChannel,
+            )
+          } finally {
+            pending.finish()
+          }
+        }.start()
+      }
+
       // The older shape: Firebase shows this notification itself. A server that has not been updated sends a buzz as a call
       // (kind = "huddle") or with no kind at all, both with the tag "buzz-<batch>". The current server's notification-only
       // buzz for someone with notifications paused has a batch in its data and must not ring, so it is left out here.
